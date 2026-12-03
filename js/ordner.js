@@ -56,9 +56,13 @@ const Ordner = (() => {
 
   const findEntry = (id) => entries.find((entry) => entry.id === id);
 
-  // Inhalt eines Ordners (null = oberste Ebene), in gespeicherter Reihenfolge
+  // Inhalt eines Ordners (null = oberste Ebene): immer zuerst alle Ordner, darunter
+  // alle Blätter – jede Gruppe in ihrer gespeicherten Reihenfolge
+  const KIND_RANK = { folder: 0, sheet: 1 };
   function childrenOf(parentId) {
-    return entries.filter((entry) => entry.parentId === parentId).sort((a, b) => a.order - b.order);
+    return entries
+      .filter((entry) => entry.parentId === parentId)
+      .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.order - b.order);
   }
 
   // Baum neu zeichnen: jeder aufgeklappte Ordner zeigt darunter seinen Inhalt (eingerückt)
@@ -326,7 +330,8 @@ const Ordner = (() => {
      5. Umsortieren per Ziehen
      ---------------------------------------------------------
      Eine Zeile lässt sich innerhalb ihres Ordners nach oben oder
-     unten ziehen. Ein "Block" ist eine Zeile samt allem, was bei
+     unten ziehen – Ordner nur zwischen Ordnern, Blätter nur zwischen
+     Blättern (Ordner stehen immer oben). Ein "Block" ist eine Zeile samt allem, was bei
      einem aufgeklappten Ordner darunter angezeigt wird. Die anderen
      Blöcke rücken weich zur Seite, beim Loslassen rastet die Zeile ein.
      Maus: einfach ziehen. Finger/Stift: kurz gedrückt halten
@@ -378,16 +383,17 @@ const Ordner = (() => {
     tree.setPointerCapture(d.pointerId);   // Bewegungen kommen auch außerhalb der Liste an
     if (navigator.vibrate) navigator.vibrate(10);
 
-    d.blocks = siblingBlocks(d.entry.parentId);
+    d.blocks = siblingBlocks(d.entry.parentId, d.entry.kind);
     d.me = d.blocks.find((block) => block.id === d.entry.id);
     for (const row of d.me.rows) row.classList.add('is-dragging');   // ein offener Ordner nimmt seinen Inhalt mit
     tree.classList.add('is-sorting');
     moveDrag(0);
   }
 
-  // Alle Einträge desselben Ordners als Blöcke, mit Lage auf dem Bildschirm
-  function siblingBlocks(parentId) {
-    const siblingIds = new Set(childrenOf(parentId).map((entry) => entry.id));
+  // Alle Einträge derselben Art (Ordner oder Blatt) im selben Ordner als Blöcke,
+  // mit Lage auf dem Bildschirm
+  function siblingBlocks(parentId, kind) {
+    const siblingIds = new Set(childrenOf(parentId).filter((entry) => entry.kind === kind).map((entry) => entry.id));
     const blocks = [];
     let block = null;
     let siblingDepth = 0;
