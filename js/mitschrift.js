@@ -1276,29 +1276,29 @@ const Mitschrift = (() => {
     titleEl.textContent = info.name || 'Unbenannt';
   }
 
-  // Namensfenster für das Blatt; true, wenn ein Name vergeben wurde
-  async function askSheetName(title, confirm) {
-    const name = await Namensfenster.ask({ title, placeholder: 'Name des Blattes', confirm });
-    if (name) {
-      info.name = name;
-      showTitle();
-    }
-    return Boolean(name);
-  }
-
-  // "Speichern": am bisherigen Ort – ein neues Blatt landet auf der obersten Ebene
+  // "Speichern" = schnelles Zwischenspeichern: kein Fenster, keine Fragen.
+  // Am bisherigen Ort; ein neues Blatt heißt "Unbenannt" und landet auf der obersten Ebene.
   async function save() {
     if (gesture) return false;
-    if (!info.name && !(await askSheetName('Blatt speichern', 'Speichern'))) return false;
+    if (!info.name) {
+      info.name = 'Unbenannt';
+      showTitle();
+    }
     return store();
   }
 
-  // "Speichern unter": auf der Ordner-Seite einen Ordner aussuchen (wie im Explorer)
+  // "Speichern unter": erst Name (vorausgefüllt), dann auf der Ordner-Seite
+  // einen Ordner aussuchen (wie im Explorer)
   async function saveAs() {
     if (gesture) return;
-    if (!info.name && !(await askSheetName('Speichern unter', 'Weiter'))) return;
+    const name = await Namensfenster.ask({
+      title: 'Speichern unter', placeholder: 'Name des Blattes', confirm: 'Weiter', value: info.name,
+    });
+    if (!name) return;
     const choice = await Ordner.chooseFolder();   // null = abgebrochen
     if (!choice) return;
+    info.name = name;   // erst jetzt übernehmen – bei "Abbrechen" bleibt alles beim Alten
+    showTitle();
     try {
       // Schon gespeichert? Dann wie im Explorer eine Kopie am neuen Ort,
       // an der ab jetzt weitergearbeitet wird. Das Original bleibt, wo es ist.

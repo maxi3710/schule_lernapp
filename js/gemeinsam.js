@@ -91,8 +91,8 @@ const Datenbank = (() => {
 /* =========================================================
    2. Namensfenster
    ---------------------------------------------------------
-   Namensfenster.ask({ title, placeholder, confirm }) zeigt ein
-   Fenster mit Textfeld. Ergebnis: der eingegebene Name – oder
+   Namensfenster.ask({ title, placeholder, confirm, value }) zeigt ein
+   Fenster mit Textfeld (value = vorausgefüllter Name, optional). Ergebnis: der eingegebene Name – oder
    null bei "Abbrechen". Ein leerer Name ist nicht erlaubt.
    ========================================================= */
 
@@ -106,12 +106,12 @@ const Namensfenster = (() => {
   // Auch nur Leerzeichen gelten als leer → der Browser verhindert das Absenden
   input.addEventListener('input', () => input.setCustomValidity(input.value.trim() ? '' : EMPTY_MESSAGE));
 
-  function ask({ title, placeholder, confirm }) {
+  function ask({ title, placeholder, confirm, value = '' }) {
     document.getElementById('name-title').textContent = title;
     document.getElementById('name-ok').textContent = confirm;
-    input.value = '';
+    input.value = value;
     input.placeholder = placeholder;
-    input.setCustomValidity(EMPTY_MESSAGE);
+    input.setCustomValidity(value.trim() ? '' : EMPTY_MESSAGE);
 
     return new Promise((resolve) => {
       const finish = (name) => {
@@ -127,6 +127,7 @@ const Namensfenster = (() => {
       };
       dialog.oncancel = () => finish(null);                // Esc-Taste
       dialog.showModal();
+      input.select();   // vorausgefüllter Name ist markiert → einfach lostippen ersetzt ihn
     });
   }
 
