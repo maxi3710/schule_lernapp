@@ -3,7 +3,7 @@
    ---------------------------------------------------------
    Mitschriften in Ordnern, wie im Datei-Explorer.
      1. Ordnerbaum (aufklappen, zuklappen, "Zurück")
-     2. "Neuer Ordner"
+     2. "Neuer Ordner", Umbenennen, Löschen
      3. Speichern-Modus (für "Speichern unter" in der Mitschrift)
      4. Vorschau
      5. Umsortieren per Ziehen
@@ -80,6 +80,10 @@ const Ordner = (() => {
     section.classList.toggle('is-saving', Boolean(saveMode));
     $('of-save').hidden = !saveMode;
     $('of-save-target').textContent = 'Speichern in: ' + (currentId ? findEntry(currentId).name : 'Oberste Ebene');
+
+    // Leiste unten: gewählten Ordner umbenennen oder löschen (nicht während "Speichern unter")
+    $('of-actions').hidden = currentId === null || Boolean(saveMode);
+    if (currentId !== null) $('of-actions-name').textContent = findEntry(currentId).name;
   }
 
   // Eine Zeile: Pfeil (nur Ordner), Symbol, Name
@@ -158,6 +162,70 @@ const Ordner = (() => {
 
     renderTree();
     tree.querySelector(`[data-id="${folder.id}"]`).scrollIntoView({ block: 'nearest' });
+  }
+
+  // Gewählten Ordner umbenennen (der alte Name steht schon im Feld)
+  async function renameFolder() {
+    const folder = findEntry(currentId);
+    if (!folder) return;
+    const name = await Namensfenster.ask({
+      title: 'Ordner umbenennen', placeholder: 'Name des Ordners', confirm: 'Umbenennen', value: folder.name,
+    });
+    if (!name || name === folder.name) return;
+    try {
+      await Datenbank.put([['eintraege', { ...folder, name }]]);
+      folder.name = name;
+    } catch (error) {
+      alert('Umbenennen hat leider nicht geklappt.\n' + error);
+    }
+    renderTree();
+  }
+
+  // Alles, was in einem Ordner liegt – auch in Unterordnern, beliebig tief
+  function allInside(folderId) {
+    const result = [];
+    for (const child of entries.filter((entry) => entry.parentId === folderId)) {
+      result.push(child);
+      if (child.kind === 'folder') result.push(...allInside(child.id));
+    }
+    return result;
+  }
+
+  // Gewählten Ordner samt Inhalt löschen – erst nach "Ja"
+  async function deleteFolder() {
+    const folder = findEntry(currentId);
+    if (!folder) return;
+    const inside = allInside(folder.id);
+    const sheets = inside.filter((entry) => entry.kind === 'sheet').length;
+    const folders = inside.length - sheets;
+    const parts = [];
+    if (folders) parts.push(folders === 1 ? '1 Unterordner' : folders + ' Unterordner');
+    if (sheets) parts.push(sheets === 1 ? '1 Blatt' : sheets + ' Blätter');
+    const detail = parts.length ? 'Darin wird auch gelöscht: ' + parts.join(' und ') + '.' : '';
+    if (!(await Rueckfrage.ask(`„${folder.name}“ wirklich löschen?`, detail))) return;
+
+    // Ordner, Unterordner, Blätter und deren Striche – in einem Schritt (alles oder nichts)
+    const gone = [folder, ...inside];
+    const items = gone.map((entry) => ['eintraege', entry.id]);
+    for (const entry of gone) if (entry.kind === 'sheet') items.push(['blaetter', entry.id]);
+    try {
+      await Datenbank.remove(items);
+    } catch (error) {
+      alert('Löschen hat leider nicht geklappt.\n' + error);
+      return;
+    }
+
+    const goneIds = new Set(gone.map((entry) => entry.id));
+    entries = entries.filter((entry) => !goneIds.has(entry.id));
+    for (const id of goneIds) expanded.delete(id);
+    if (goneIds.has(previewId)) {   // Blatt in der Vorschau war im Ordner → Vorschau leeren
+      previewId = null;
+      previewSheet = null;
+    }
+    currentId = folder.parentId;    // eine Ebene höher weitermachen
+    await saveOrder(childrenOf(currentId));   // Lücke in der Reihenfolge schließen
+    renderTree();
+    renderPreview();
   }
 
   // Positionen einer Geschwister-Liste durchnummerieren und speichern
@@ -410,6 +478,8 @@ const Ordner = (() => {
     }, { passive: false });
     backBtn.addEventListener('click', goBack);
     $('of-new-folder').addEventListener('click', createFolder);
+    $('of-rename').addEventListener('click', renameFolder);
+    $('of-delete').addEventListener('click', deleteFolder);
 
     // Speichern-Modus: beide Knöpfe führen zurück zur Mitschrift
     $('of-save-ok').addEventListener('click', () => {

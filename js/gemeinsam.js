@@ -3,7 +3,8 @@
    ---------------------------------------------------------
    Dinge, die mehrere Bereiche brauchen:
      1. Datenbank (IndexedDB) für Mitschriften und Ordner
-     2. Namensfenster ("Neues Blatt", "Neuer Ordner")
+     2. Namensfenster ("Neues Blatt", "Neuer Ordner", Umbenennen)
+     3. Rückfrage mit Ja/Nein (z. B. "Wirklich löschen?")
    ========================================================= */
 
 
@@ -82,6 +83,16 @@ const Datenbank = (() => {
       });
     },
 
+    // Mehrere Objekte auf einmal löschen, alles oder nichts:
+    // remove([['blaetter', id], ['eintraege', id]])
+    remove(items) {
+      if (!items.length) return Promise.resolve();
+      const stores = [...new Set(items.map(([store]) => store))];
+      return run(stores, 'readwrite', (t) => {
+        for (const [store, id] of items) t.objectStore(store).delete(id);
+      });
+    },
+
     // Neue, eindeutige id (Zeit + Zufall)
     newId: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
   };
@@ -128,6 +139,41 @@ const Namensfenster = (() => {
       dialog.oncancel = () => finish(null);                // Esc-Taste
       dialog.showModal();
       input.select();   // vorausgefüllter Name ist markiert → einfach lostippen ersetzt ihn
+    });
+  }
+
+  return { ask };
+})();
+
+
+/* =========================================================
+   3. Rückfrage (Ja/Nein)
+   ---------------------------------------------------------
+   Rueckfrage.ask(text, detail) zeigt ein kleines Fenster.
+   Ergebnis: true bei "Ja", false bei "Nein" oder Esc.
+   ========================================================= */
+
+const Rueckfrage = (() => {
+  const dialog = document.getElementById('ask-dialog');
+
+  function ask(text, detail = '') {
+    document.getElementById('ask-text').textContent = text;
+    const detailEl = document.getElementById('ask-detail');
+    detailEl.textContent = detail;
+    detailEl.hidden = !detail;
+
+    return new Promise((resolve) => {
+      const finish = (answer) => {
+        document.getElementById('ask-yes').onclick = null;
+        document.getElementById('ask-no').onclick = null;
+        dialog.oncancel = null;
+        dialog.close();
+        resolve(answer);
+      };
+      document.getElementById('ask-yes').onclick = () => finish(true);
+      document.getElementById('ask-no').onclick = () => finish(false);
+      dialog.oncancel = () => finish(false);   // Esc-Taste
+      dialog.showModal();
     });
   }
 

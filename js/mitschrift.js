@@ -1317,6 +1317,8 @@ const Mitschrift = (() => {
     const savingChanges = changes;
     try {
       const existing = await Datenbank.get('eintraege', sheet.id);
+      // Wurde der Ordner des Blattes inzwischen gelöscht? Dann auf die oberste Ebene
+      if (!existing && info.parentId && !(await Datenbank.get('eintraege', info.parentId))) info.parentId = null;
       const entry = existing
         ? { ...existing, name: info.name }   // Ort und Position bleiben, wie sie in der Datenbank stehen
         : { id: sheet.id, kind: 'sheet', name: info.name, parentId: info.parentId, order: await nextOrder(info.parentId) };

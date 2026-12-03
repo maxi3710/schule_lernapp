@@ -452,6 +452,7 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 /* Kleines Bestätigungsfenster */
 .dialog.small { width: min(300px, calc(100vw - 32px)); }
 .confirm-inner p { margin: 4px 0 0; font-size: 17px; text-align: center; }
+.confirm-inner p.ask-detail { margin: -8px 0 0; color: var(--text-dim); font-size: 14px; }   /* Zusatzzeile der Rückfrage */
 .confirm-inner .dialog-actions { justify-content: center; }
 .confirm-inner .btn { flex: 1; }
 
@@ -971,6 +972,25 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
 
 /* Speichern-Modus ("Speichern unter"): Ziel + Knöpfe unten in der Spalte,
    keine Vorschau, Blätter nur blass angezeigt */
+/* Leiste unten: gewählten Ordner umbenennen / löschen */
+.of-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 8px 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.of-actions-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.of-actions .delete-btn { margin: 0; }
+
 .of-save {
   display: flex;
   flex-direction: column;
