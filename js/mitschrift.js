@@ -1276,6 +1276,38 @@ const Mitschrift = (() => {
     titleEl.textContent = info.name || 'Unbenannt';
   }
 
+  // Klick auf den Namen oben links: Blatt benennen bzw. umbenennen.
+  // Ist das Blatt schon gespeichert, ändert sich der Name sofort auch im Ordner.
+  async function renameSheet() {
+    if (gesture) return;
+    const name = await Namensfenster.ask({
+      title: 'Blatt benennen', placeholder: 'Name des Blattes', confirm: 'Übernehmen', value: info.name,
+    });
+    if (!name || name === info.name) return;
+    info.name = name;
+    showTitle();
+    try {
+      const existing = await Datenbank.get('eintraege', sheet.id);
+      if (existing) await Datenbank.put([['eintraege', { ...existing, name }]]);
+      else changes++;   // noch nie gespeichert → der Name kommt beim nächsten Speichern mit
+    } catch (error) {
+      alert('Umbenennen hat leider nicht geklappt.\n' + error);
+    }
+  }
+
+  // Die Ordner-Seite hat ein Blatt umbenannt – ist es hier offen, den Namen übernehmen
+  function sheetRenamed(id, name) {
+    if (!sheet || sheet.id !== id) return;
+    info.name = name;
+    showTitle();
+  }
+
+  // Die Ordner-Seite hat Blätter gelöscht – ist eins davon hier offen, mit einem leeren Blatt weitermachen
+  function sheetsDeleted(ids) {
+    if (!sheet || !ids.has(sheet.id)) return;
+    useSheet(newSheet(), { name: '', parentId: null });
+  }
+
   // "Speichern" = schnelles Zwischenspeichern: kein Fenster, keine Fragen.
   // Am bisherigen Ort; ein neues Blatt heißt "Unbenannt" und landet auf der obersten Ebene.
   async function save() {
@@ -1472,6 +1504,7 @@ const Mitschrift = (() => {
     $('ms-save-as').addEventListener('click', saveAs);
     saveBtn.addEventListener('click', save);
     $('ms-new').addEventListener('click', startNewSheet);
+    titleEl.addEventListener('click', renameSheet);
 
     // Warnen, bevor ungespeicherte Striche beim Schließen/Neuladen verloren gehen
     window.addEventListener('beforeunload', (event) => {
@@ -1499,5 +1532,5 @@ const Mitschrift = (() => {
     fitPaper(true);
   }
 
-  return { show, openSheet, paintSheet };
+  return { show, openSheet, paintSheet, sheetRenamed, sheetsDeleted };
 })();

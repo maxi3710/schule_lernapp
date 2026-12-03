@@ -578,16 +578,26 @@ body:not(.sidebar-open) .ms-bar { padding-left: 58px; }
 .bar-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 .bar-btn:disabled { opacity: 0.35; cursor: default; }
 
-.ms-title {   /* Name des offenen Blattes */
-  flex: 1;
+.ms-title {   /* Name des offenen Blattes – antippen zum Umbenennen */
+  flex: 0 1 auto;
   min-width: 0;
-  padding: 0 6px;
+  height: 32px;
+  margin-right: auto;   /* schiebt die Knöpfe nach rechts */
+  padding: 0 8px;
   overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-dim);
+  font: inherit;
   font-size: 14px;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
+.ms-title:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 
 /* Lineal: halbdurchsichtig, mit Skala oben und unten */
 .ruler {
@@ -874,7 +884,8 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   transition: background 0.15s, opacity 0.15s;
 }
 .of-row:hover { background: rgba(255, 255, 255, 0.04); }
-.of-row.is-current { background: rgba(255, 255, 255, 0.08); }   /* gewählter Ordner */
+.of-row.is-current,
+.of-row.is-selected { background: rgba(255, 255, 255, 0.08); }   /* gewählter Ordner / angetipptes Blatt */
 
 .of-row svg.of-icon { flex-shrink: 0; width: 19px; height: 19px; stroke-width: 1.7; }
 .of-row.is-folder .of-icon { color: var(--accent); }
