@@ -85,6 +85,7 @@ button svg {
   transition: background 0.15s, color 0.15s;
 }
 .icon-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+.icon-btn:disabled { opacity: 0.3; background: transparent; cursor: default; }   /* z. B. nichts zum Rückgängigmachen */
 
 /* ---------- 2. Seitenleiste ---------- */
 .sidebar-toggle {

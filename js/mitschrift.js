@@ -8,8 +8,9 @@
      4. Radierer (normal + Objektradierer)
      5. Lineal
      6. Stift-Menü
-     7. Speichern (IndexedDB)
-     8. Start
+     7. Rückgängig / Wiederherstellen
+     8. Speichern (IndexedDB)
+     9. Start
 
    Striche werden als Daten gespeichert, nicht als Bild:
    { tool, color, width, pressure, points: [{ x, y, p }, …], box }
@@ -57,6 +58,8 @@ const Mitschrift = (() => {
   const MAX_CANVAS_PIXELS = 16e6;             // größer darf ein Canvas nicht werden (Safari auf iPad/iPhone: höchstens ca. 16,7 Mio.)
   const OVERSAMPLE = 2;                       // so viel feiner als der Bildschirm wird gemalt → glattere, schönere Schrift
 
+  const HISTORY_LIMIT = 100;                  // so viele Schritte kann man höchstens zurück
+
   const LAST_SHEET_KEY = 'schulapp.mitschrift.zuletzt';
   const MENU_POS_KEY = 'schulapp.mitschrift.menue';
   const PEN_USED_KEY = 'schulapp.mitschrift.stift';
@@ -81,6 +84,8 @@ const Mitschrift = (() => {
   const saveBtn = $('ms-save');
   const titleEl = $('ms-title');
   const orientationBtn = $('ms-orientation');
+  const undoBtn = $('ms-undo');
+  const redoBtn = $('ms-redo');
 
   /* ---------- Werkzeuge ---------- */
   let activeTool = null;   // null = nichts gewählt → es wird nichts gezeichnet
@@ -121,6 +126,8 @@ const Mitschrift = (() => {
   let idleIcon = '';
   let rulerGesture = null;
   let saveTimer = 0;
+  let undoStack = [];         // frühere Zustände des Blattes (für "Rückgängig")
+  let redoStack = [];         // rückgängig gemachte Zustände (für "Wiederherstellen")
   const rulerPointers = new Map();   // Finger/Maus auf dem Lineal: pointerId → Position
   const grainTiles = new Map();
   const patterns = new WeakMap();    // Canvas → { scale, cache } mit fertigen Körnungs-Mustern
@@ -272,6 +279,7 @@ const Mitschrift = (() => {
   // was danach außerhalb des Blattes liegt, ist nur versteckt und kommt beim Zurückdrehen wieder.
   function toggleOrientation() {
     if (gesture) return;
+    remember(snapshot());
     [sheet.width, sheet.height] = [sheet.height, sheet.width];
     changes++;
     view = { zoom: 1, cx: 0.5, cy: 0.5 };
@@ -647,6 +655,8 @@ const Mitschrift = (() => {
       rect: paper.getBoundingClientRect(),
       tool: activeTool,
       edge: null,   // Linealkante, an der entlang gezeichnet wird
+      before: snapshot(),       // so sah das Blatt vorher aus (für "Rückgängig")
+      changesBefore: changes,
     };
     const point = toSheetPoint(event);
 
@@ -702,9 +712,10 @@ const Mitschrift = (() => {
 
   // Berührung beenden: ein Strich kommt sofort aufs Blatt (nicht erst beim nächsten Bild)
   function endGesture() {
-    const tool = gesture.tool;
+    const { tool, before, changesBefore } = gesture;
     gesture = null;
     if (tool !== 'radierer') finishStroke();
+    if (changes !== changesBefore) remember(before);   // nur merken, wenn sich etwas geändert hat
   }
 
   // Strich aufs Blatt übertragen und merken, obere Ebene leeren
@@ -1193,7 +1204,67 @@ const Mitschrift = (() => {
 
 
   /* =========================================================
-     7. Speichern (IndexedDB über js/gemeinsam.js)
+     7. Rückgängig / Wiederherstellen
+     ---------------------------------------------------------
+     Vor jeder Änderung (Strich, Radieren, Drehen) wird der alte
+     Zustand gemerkt. Das ist billig: Striche werden nie verändert,
+     sondern nur ersetzt – gemerkt wird also nur die Liste.
+     ========================================================= */
+
+  function snapshot() {
+    return { strokes: sheet.strokes.slice(), width: sheet.width, height: sheet.height };
+  }
+
+  // Einen früheren Zustand merken; neue Änderung → "Wiederherstellen" ist nicht mehr möglich
+  function remember(state) {
+    undoStack.push(state);
+    if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+    redoStack = [];
+    updateHistoryButtons();
+  }
+
+  function undo() {
+    if (gesture || !undoStack.length) return;
+    redoStack.push(snapshot());
+    restore(undoStack.pop());
+  }
+
+  function redo() {
+    if (gesture || !redoStack.length) return;
+    undoStack.push(snapshot());
+    restore(redoStack.pop());
+  }
+
+  function restore(state) {
+    const turned = state.width !== sheet.width;
+    sheet.strokes = state.strokes;
+    sheet.width = state.width;
+    sheet.height = state.height;
+    changes++;
+    if (turned) {
+      view = { zoom: 1, cx: 0.5, cy: 0.5 };
+      fitPaper(true);   // Format hat sich geändert → Blatt neu einpassen (malt alles neu)
+    } else {
+      renderAll();
+    }
+    updateHistoryButtons();
+  }
+
+  // Pfeile ausgrauen, wenn es nichts zum Rückgängigmachen/Wiederherstellen gibt
+  function updateHistoryButtons() {
+    undoBtn.disabled = !undoStack.length;
+    redoBtn.disabled = !redoStack.length;
+  }
+
+  function clearHistory() {
+    undoStack = [];
+    redoStack = [];
+    updateHistoryButtons();
+  }
+
+
+  /* =========================================================
+     8. Speichern (IndexedDB über js/gemeinsam.js)
      ---------------------------------------------------------
      Der Inhalt kommt in den Speicher 'blaetter', Name und Ort in
      'eintraege' (das ist der Eintrag im Ordnerbaum).
@@ -1281,6 +1352,7 @@ const Mitschrift = (() => {
     info = sheetInfo;
     changes = 0;
     savedChanges = 0;
+    clearHistory();   // jedes Blatt hat seine eigene Geschichte
     for (const stroke of sheet.strokes) if (!stroke.box) stroke.box = strokeBox(stroke);
     localStorage.setItem(LAST_SHEET_KEY, sheet.id);
     view = { zoom: 1, cx: 0.5, cy: 0.5 };   // jedes Blatt startet bei 100 %
@@ -1334,7 +1406,7 @@ const Mitschrift = (() => {
 
 
   /* =========================================================
-     8. Start
+     9. Start
      ========================================================= */
 
   function start() {
@@ -1392,6 +1464,9 @@ const Mitschrift = (() => {
 
     // Leiste
     orientationBtn.addEventListener('click', toggleOrientation);
+    undoBtn.addEventListener('click', undo);
+    redoBtn.addEventListener('click', redo);
+    updateHistoryButtons();
     $('ms-save-as').addEventListener('click', saveAs);
     saveBtn.addEventListener('click', save);
     $('ms-new').addEventListener('click', startNewSheet);

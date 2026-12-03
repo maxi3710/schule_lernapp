@@ -82,6 +82,13 @@
       <!-- Eine einzige schmale Leiste -->
       <header class="ms-bar">
         <span class="ms-title" id="ms-title"></span>   <!-- Name des offenen Blattes -->
+        <!-- Rückgängig (Pfeil nach links) und Wiederherstellen (Pfeil nach rechts) -->
+        <button type="button" class="icon-btn" id="ms-undo" aria-label="Rückgängig" title="Rückgängig">
+          <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="ms-redo" aria-label="Wiederherstellen" title="Wiederherstellen">
+          <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+        </button>
         <!-- Blatt drehen: Hochformat ↔ Querformat (Beschriftung setzt js/mitschrift.js) -->
         <button type="button" class="icon-btn" id="ms-orientation">
           <svg viewBox="0 0 24 24"><rect x="4" y="9" width="11" height="12" rx="1.5"/><path d="M13 3a7 7 0 0 1 7 7"/><path d="M17.5 8.5L20 10l1.5-2.5"/></svg>
