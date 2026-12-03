@@ -2,7 +2,8 @@
    Handschrift-Modul
    ---------------------------------------------------------
    Schreibt Text "von Hand" auf Mitschrift-Blätter.
-     1. Schrift laden (Caveat, freie Handschrift-Schrift, fonts/)
+     1. Schrift laden (Caveat, freie Handschrift-Schrift, fonts/;
+        Caveat-Bold.ttf = fette Variante für Überschriften)
      2. Text zerlegen (Überschriften, Stichpunkte, Absätze)
      3. Seiten füllen (Zeilenumbruch, Seitenumbruch)
      4. Buchstaben als Formen (mit leichten Unregelmäßigkeiten)
@@ -29,7 +30,20 @@ const Handschrift = (() => {
   const INDENT = 34;                                 // Einrückung je Stichpunkt-Ebene
   const CURVE_STEP = 2.5;                            // so fein werden Rundungen nachgezeichnet
 
-  const FONT_URL = 'fonts/Caveat.ttf';
+  const TEXT_COLOR = '#2b2b2e';      // Schwarz (wie der schwarze Stift in der Mitschrift)
+  const HEADING_COLOR = '#c4692d';   // Überschriften: gedämpftes Orange
+
+  // Wie locker die Schrift ist – größere Werte = unordentlicher
+  const LOOSE = {
+    angle: 0.065,       // Neigung je Buchstabe (± Bogenmaß, 0.065 ≈ 4°)
+    scale: 0.07,        // Größe je Buchstabe (± 7 %)
+    bounce: 0.045,      // auf und ab je Buchstabe (± Anteil der Schriftgröße)
+    slope: 0.013,       // Zeile läuft schräg (± Anstieg)
+    lineStart: [-3, 9], // Zeilenanfang rückt etwas hin und her (Blatt-Einheiten)
+    space: [0.9, 1.35], // Wortabstand (× normales Leerzeichen)
+  };
+
+  const FONT_URLS = { regular: 'fonts/Caveat.ttf', bold: 'fonts/Caveat-Bold.ttf' };
   const LIBRARY_URL = 'js/lib/opentype.min.js';
 
   let fontLoading = null;
@@ -49,13 +63,19 @@ const Handschrift = (() => {
     });
   }
 
-  function loadFont() {
+  async function loadFontFile(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Schrift nicht gefunden.');
+    return opentype.parse(await response.arrayBuffer());
+  }
+
+  // Ergebnis: { regular, bold }
+  function loadFonts() {
     if (!fontLoading) {
       fontLoading = (async () => {
         if (!window.opentype) await loadScript(LIBRARY_URL);
-        const response = await fetch(FONT_URL);
-        if (!response.ok) throw new Error('Schrift nicht gefunden.');
-        return opentype.parse(await response.arrayBuffer());
+        const [regular, bold] = await Promise.all([loadFontFile(FONT_URLS.regular), loadFontFile(FONT_URLS.bold)]);
+        return { regular, bold };
       })();
       fontLoading.catch(() => (fontLoading = null));   // beim nächsten Mal neu versuchen
     }
@@ -118,9 +138,10 @@ const Handschrift = (() => {
     };
   }
 
-  // Text → Blätter (Liste von Mitschrift-Blättern ohne id)
-  async function write(text, { color = '#3b5f8f' } = {}) {
-    const font = await loadFont();
+  // Text → Blätter (Liste von Mitschrift-Blättern ohne id).
+  // Überschriften fett und farbig, der Rest in 'color'.
+  async function write(text, { color = TEXT_COLOR, headingColor = HEADING_COLOR } = {}) {
+    const fonts = await loadFonts();
     const random = randomGenerator(text.length * 7919 + 17);
     const pages = [];
     let strokes = null;
@@ -148,6 +169,8 @@ const Handschrift = (() => {
       const isHeading = block.kind[0] === 'h';
       const size = SIZES[isHeading ? block.kind : 'p'];
       const lineHeight = size * LINE;
+      const font = isHeading ? fonts.bold : fonts.regular;
+      const ink = isHeading ? headingColor : color;
 
       // Überschrift: etwas Abstand davor; nie allein unten auf der Seite –
       // sie bleibt mit direkt folgenden Überschriften und 2 Zeilen Text zusammen
@@ -174,22 +197,22 @@ const Handschrift = (() => {
       lines.forEach((words, i) => {
         room(lineHeight);
         y += lineHeight * (i === 0 && y === MARGIN.top ? 0.75 : 1);
-        const slope = random(-0.006, 0.006);             // Zeile läuft leicht schräg
-        let x = left + random(-2, 3);
+        const slope = random(-LOOSE.slope, LOOSE.slope);   // Zeile läuft leicht schräg
+        let x = left + random(...LOOSE.lineStart);
 
         if (i === 0 && block.kind === 'li') {
-          if (block.marker === 'dot') strokes.push(dot(x + 9, y - size * 0.2, size * 0.085, color));
+          if (block.marker === 'dot') strokes.push(dot(x + 9, y - size * 0.2 + random(-2, 2), size * 0.085, color));
           else glyphs(font, block.marker, x, y, size, slope, x, random, color, strokes);
         }
         x += markerWidth;
         const lineStart = x;
         for (const word of words) {
-          x = glyphs(font, word, x, y, size, slope, lineStart, random, color, strokes);
-          x += font.getAdvanceWidth(' ', size) * random(0.85, 1.2);
+          x = glyphs(font, word, x, y, size, slope, lineStart, random, ink, strokes);
+          x += font.getAdvanceWidth(' ', size) * random(...LOOSE.space);
         }
         // Große Überschriften werden unterstrichen
         if (isHeading && block.kind !== 'h3') {
-          strokes.push(underline(left, x - font.getAdvanceWidth(' ', size), y + size * 0.16, slope, color, random));
+          strokes.push(underline(lineStart, x - font.getAdvanceWidth(' ', size), y + size * 0.16, slope, ink, random));
         }
       });
       if (isHeading) y += size * 0.15;
@@ -235,9 +258,9 @@ const Handschrift = (() => {
       const path = glyph.getPath(gx, gy, size);
       if (!path.commands.length) return;              // Leerzeichen
 
-      const angle = random(-0.035, 0.035);
-      const scale = random(0.96, 1.04);
-      const dy = random(-0.025, 0.025) * size + (gx - lineStart) * slope;
+      const angle = random(-LOOSE.angle, LOOSE.angle);
+      const scale = random(1 - LOOSE.scale, 1 + LOOSE.scale);
+      const dy = random(-LOOSE.bounce, LOOSE.bounce) * size + (gx - lineStart) * slope;
       const cx = gx + advance / 2;
       const cy = gy - size * 0.3;
       const cos = Math.cos(angle) * scale;
@@ -324,7 +347,7 @@ const Handschrift = (() => {
       const x = x1 + ((x2 - x1) * i) / steps;
       points.push({ x, y: y + (x - x1) * slope + random(-1.2, 1.2), p: 0.5 });
     }
-    const width = 2.6;
+    const width = 3.4;
     const ys = points.map((p) => p.y);
     return {
       tool: 'kugelschreiber', color, width, pressure: false, points,

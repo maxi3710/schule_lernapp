@@ -39,6 +39,7 @@ const APP_FILES = [
   'js/aufnahme-worklet.js',
   'js/lib/opentype.min.js',
   'fonts/Caveat.ttf',
+  'fonts/Caveat-Bold.ttf',
 ];
 
 // Installieren: alle App-Dateien gleich speichern (auch die, die erst später gebraucht werden)

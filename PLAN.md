@@ -14,7 +14,7 @@ Die App läuft am Ende **ohne PC auf dem iPad Air 13"** (Web-App in Safari, übe
 
 - **Spracherkennung:** Whisper, läuft im Browser auf dem iPad (transformers.js, WebGPU). Kein Konto, kein Schlüssel, keine Kosten. Das Modell wird einmal geladen (ca. 40 bis 250 MB). Welches Modell auf dem iPad läuft (base oder small), muss dort gemessen werden.
 - **Zusammenfassen:** (1) von Hand: Text kopieren, in die Claude-App einfügen, Ergebnis zurückkopieren; (2) kleines Modell im Browser, nur wenn die Qualität reicht; (3) Claude-Schnittstelle nur nach ausdrücklicher Entscheidung des Nutzers (kostet Geld).
-- **Handschrift:** schreibt auf das vorhandene Mitschrift-Blatt (`js/mitschrift.js`). Freie Handschrift-Schrift als Datei im Repo, leichte Unregelmäßigkeiten. Offen: Papier (liniert/kariert/blanko), Stiftfarbe, Stil (ordentlich/hingekritzelt).
+- **Handschrift:** schreibt auf das vorhandene Mitschrift-Blatt (`js/mitschrift.js`). Freie Handschrift-Schrift Caveat als Datei im Repo (`fonts/Caveat.ttf`, fette Variante `fonts/Caveat-Bold.ttf` mit fontTools aus derselben Datei erzeugt). Entschieden: weißes Papier ohne Linien, Text schwarz, Überschriften fett und orange, Stil locker (Werte in `LOOSE` in `js/handschrift.js`).
 - **Aufnahme:** bis "Stopp", höchstens 45 Minuten. Schon während der Aufnahme wird in Abschnitten (20–28 s, an Sprechpausen geschnitten) erkannt. Jeder Abschnitt wird sofort in IndexedDB gesichert (`tonstuecke`) und erst gelöscht, wenn sein Text da ist. Live zusammenfassen kommt später.
 - **Geld:** nie etwas Kostenpflichtiges einbauen oder abschließen.
 
@@ -31,7 +31,7 @@ Erledigt und am PC (Chromium) getestet, **noch nicht auf dem iPad**:
 
 1. **Hosting (Entscheidung des Nutzers):** Das Repo ist privat, GitHub Pages ist dafür kostenpflichtig. Möglich: Repo öffentlich + GitHub Pages, oder Netlify/Cloudflare Pages (gratis, Repo bleibt privat).
 2. Auf dem iPad messen: läuft WebGPU? Genau oder Schnell? Arbeitsspeicher, 45 Minuten am Stück.
-3. Offen: Papier (liniert/kariert/blanko), Stiftfarbe, Stil der Handschrift.
+3. Als Nächstes (Wunsch des Nutzers): Farbe der Überschriften (und evtl. der Schrift) selbst auswählen. `Handschrift.write(text, { color, headingColor })` nimmt die Farben schon entgegen.
 4. Später: live während der Stunde zusammenfassen.
 
 ## Hinweise für das iPad

@@ -32,7 +32,6 @@ const Diktat = (() => {
   const SEGMENT_MIN = 20;               // Abschnitte sind 20 …
   const SEGMENT_MAX = 28;               // … bis 28 Sekunden lang (Whisper schafft max. 30)
   const SILENCE_RMS = 0.003;            // noch leiser = Stille → wird gar nicht erst erkannt
-  const INK = '#3b5f8f';                // Kugelschreiber-Blau (wie in der Mitschrift)
 
   const STORE_KEY = 'schulapp.diktat';                 // { text, summary, date, parts }
   const QUALITY_KEY = 'schulapp.diktat.genauigkeit';   // 'genau' | 'schnell'
@@ -462,7 +461,7 @@ Mitschrift:`;
 
     let pages;
     try {
-      pages = await Handschrift.write(text, { color: INK });
+      pages = await Handschrift.write(text);
     } catch (error) {
       alert('Die Handschrift konnte nicht geladen werden.\n' + error);
       return;
