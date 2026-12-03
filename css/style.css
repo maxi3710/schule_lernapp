@@ -671,9 +671,29 @@ body:not(.sidebar-open) .ms-bar { padding-left: 58px; }
 .pen-circle.is-idle svg { opacity: 0.6; }
 .pen-circle svg,
 .tool-btn svg { width: 22px; height: 22px; stroke-width: 1.6; }
-.pen-circle .tip,
-.tool-btn .tip { fill: var(--tip, currentColor); }   /* Spitze zeigt die Stiftfarbe */
-.tip.rubber { fill: #c49595; }                       /* Radiergummi: gedämpftes Rosa */
+
+/* Farbige Werkzeug-Symbole (Stifte, Radierer, Lineal) – gedämpfte Farben */
+.tool-btn .tool-icon,
+.pen-circle .tool-icon { width: 22px; height: 30px; stroke: none; }
+.tool-btn .ruler-icon,
+.pen-circle .ruler-icon { width: 26px; height: 26px; }
+.tool-icon .tip { fill: var(--tip, #6e6e73); }       /* zeigt die gewählte Stiftfarbe */
+.tool-icon .wood { fill: #dcc39a; }                  /* helles Holz */
+.tool-icon .pencil { fill: #c8a24c; }                /* Bleistift: gedämpftes Gelb */
+.tool-icon .edge { fill: none; stroke: rgba(0, 0, 0, 0.2); stroke-width: 0.8; }
+.tool-icon .metal { fill: #8e8e93; }
+.tool-icon .cone { fill: #b9b9be; }
+.tool-icon .barrel { fill: #e4e4e8; }
+.tool-icon .clip { fill: #9a9aa0; }
+.tool-icon .shine { fill: rgba(255, 255, 255, 0.22); }
+.tool-icon .rubber { fill: #d39c9c; }                /* Radiergummi: gedämpftes Rosa */
+.tool-icon .sleeve { fill: #7f93ad; }                /* Hülle: gedämpftes Blau */
+.tool-icon .ruler-body { fill: #d2c4a0; }
+.tool-icon .ticks { fill: none; stroke: #6e6450; stroke-width: 1; }
+
+/* Gewähltes Werkzeug hebt sich ein Stück an (wie in Apple Notizen) */
+.tool-btn .tool-icon { transition: transform 0.2s var(--ease); }
+.tool-btn.is-active .tool-icon { transform: translateY(-3px); }
 
 .pen-tools {
   position: absolute;
