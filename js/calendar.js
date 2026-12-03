@@ -122,8 +122,8 @@ const Calendar = (() => {
       byDate.get(entry.date).push(entry);
     }
     for (const dayEntries of byDate.values()) {
-      if (dayEntries.every((entry) => Number.isInteger(entry.slot))) continue;
-      dayEntries.sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+      // nach Platz (oder alter Höhe) sortieren und lückenlos von oben durchnummerieren
+      dayEntries.sort((a, b) => (a.slot ?? a.y ?? 0) - (b.slot ?? b.y ?? 0));
       // ponytail: mehr als 5 alte Einträge an einem Tag landen alle auf dem letzten Platz (überlappen)
       dayEntries.forEach((entry, i) => {
         entry.slot = Math.min(i, SLOTS - 1);
@@ -133,20 +133,20 @@ const Calendar = (() => {
     return list;
   }
 
-  // Welche Plätze an einem Tag sind belegt? (ohne den Eintrag 'except', z. B. den gezogenen)
-  function usedSlots(dateKey, except = null) {
-    return new Set(entries.filter((e) => e.date === dateKey && e !== except).map((e) => e.slot));
+  // Einträge eines Tages, von oben nach unten (ohne 'except')
+  function dayEntries(dateKey, except = null) {
+    return entries.filter((e) => e.date === dateKey && e !== except).sort((a, b) => a.slot - b.slot);
   }
 
-  // Der freie Platz, der 'wanted' (darf auch eine Kommazahl sein) am nächsten liegt – oder null, wenn der Tag voll ist
-  function nearestFreeSlot(dateKey, wanted, except = null) {
-    const used = usedSlots(dateKey, except);
-    let best = null;
-    for (let slot = 0; slot < SLOTS; slot++) {
-      if (used.has(slot)) continue;
-      if (best === null || Math.abs(slot - wanted) < Math.abs(best - wanted)) best = slot;
-    }
-    return best;
+  // Einträge eines Tages lückenlos von oben durchnummerieren (0, 1, 2 …)
+  function compactDay(dateKey) {
+    dayEntries(dateKey).forEach((entry, i) => (entry.slot = i));
+  }
+
+  // Erster freier Platz eines Tages (Einträge stehen immer lückenlos von oben) – null, wenn voll
+  function firstFreeSlot(dateKey, except = null) {
+    const count = dayEntries(dateKey, except).length;
+    return count < SLOTS ? count : null;
   }
 
   function saveEntries() {
@@ -386,9 +386,11 @@ const Calendar = (() => {
     return g.columns.reduce((best, column) => (distance(column) < distance(best) ? column : best));
   }
 
-  // Loslassen: auf den nächsten freien Platz gleiten lassen, dann speichern.
-  // Ist der Platz unter dem Eintrag besetzt, kommt er auf den nächsten freien Platz desselben Tages.
-  // Ist der ganze Tag voll, auf den nächsten Tag (links/rechts), auf dem noch etwas frei ist.
+  // Loslassen: Einträge stehen an jedem Tag lückenlos von oben.
+  // - Anderer Tag: der Eintrag kommt unter die vorhandenen (leerer Tag → ganz oben),
+  //   egal wie weit unten man ihn loslässt.
+  // - Gleicher Tag: die Reihenfolge lässt sich ändern (er rutscht an die Stelle, wo man loslässt).
+  // - Tag voll (5): auf den nächsten Tag (links/rechts), an dem noch Platz ist.
   function dropEntry() {
     const g = gesture;
     const entry = entries.find((e) => e.id === g.entryEl.dataset.id);
@@ -396,13 +398,17 @@ const Calendar = (() => {
     const columnsByDistance = [...g.columns].sort((a, b) =>
       Math.abs(a.area.left + a.area.width / 2 - centerX) - Math.abs(b.area.left + b.area.width / 2 - centerX));
 
-    // Wunsch-Platz als Kommazahl: wo die Oberkante des Eintrags gerade ist (0 = oben, 4 = unten)
     let target = null;
     let slot = null;
     for (const column of columnsByDistance) {
-      const slotHeight = column.area.height / SLOTS;
-      const wanted = (g.rect.top + g.dy - column.area.top) / slotHeight;
-      slot = nearestFreeSlot(column.day.dataset.date, Math.min(Math.max(wanted, 0), SLOTS - 1), entry);
+      const date = column.day.dataset.date;
+      if (date === entry.date) {
+        // Gleicher Tag: Platz, über dem der Eintrag losgelassen wird (höchstens hinter den anderen)
+        const wanted = Math.round((g.rect.top + g.dy - column.area.top) / (column.area.height / SLOTS));
+        slot = Math.min(Math.max(wanted, 0), dayEntries(date, entry).length);
+      } else {
+        slot = firstFreeSlot(date, entry);
+      }
       if (slot !== null) {
         target = column;
         break;
@@ -417,8 +423,13 @@ const Calendar = (() => {
 
     isAnimating = true;
     setTimeout(() => {
-      entry.date = target.day.dataset.date;
-      entry.slot = slot;
+      const oldDate = entry.date;
+      const newDate = target.day.dataset.date;
+      const others = dayEntries(newDate, entry);
+      others.splice(slot, 0, entry);                     // an seine Stelle einreihen …
+      entry.date = newDate;
+      others.forEach((e, i) => (e.slot = i));            // … und alle lückenlos durchnummerieren
+      if (oldDate !== newDate) compactDay(oldDate);      // am alten Tag rücken die anderen nach oben
       saveEntries();
       renderAll();
       g.ghost.remove();
@@ -469,7 +480,7 @@ const Calendar = (() => {
     const order = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((d) => start + d).filter((i) => i >= 0 && i < DAY_NAMES.length);
     for (const i of order) {
       const date = toKey(addDays(currentMonday, i));
-      const slot = nearestFreeSlot(date, 0);
+      const slot = firstFreeSlot(date);
       if (slot !== null) return { date, slot };
     }
     return null;
@@ -516,6 +527,7 @@ const Calendar = (() => {
 
   function deleteEditingEntry() {
     entries = entries.filter((entry) => entry !== editingEntry);
+    compactDay(editingEntry.date);   // die anderen rücken nach oben
     saveEntries();
     confirmDialog.close();
     entryDialog.close();
