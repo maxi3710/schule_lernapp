@@ -34,7 +34,7 @@ const Diktat = (() => {
   const SILENCE_RMS = 0.003;            // noch leiser = Stille → wird gar nicht erst erkannt
   const INK = '#3b5f8f';                // Kugelschreiber-Blau (wie in der Mitschrift)
 
-  const STORE_KEY = 'schulapp.diktat';                 // { text, summary, date }
+  const STORE_KEY = 'schulapp.diktat';                 // { text, summary, date, parts }
   const QUALITY_KEY = 'schulapp.diktat.genauigkeit';   // 'genau' | 'schnell'
 
   // Sätze, die Whisper bei Stille oder Rauschen gern "erfindet"
@@ -81,7 +81,7 @@ Mitschrift:`;
      geladen, wenn man zum ersten Mal aufnimmt (einmaliger Download).
      ========================================================= */
   let worker = null;
-  const model = { state: 'none', percent: 0, device: null, quality: null };   // state: none | loading | ready | error
+  const model = { state: 'none', percent: 0, quality: null };   // state: none | loading | ready | error
   let parts = saved.parts;     // erkannter Text je Abschnitt (in Reihenfolge)
   const waiting = new Map();    // Abschnitte, die noch nicht erkannt sind: id → Ton
   const failed = new Set();     // … davon fehlgeschlagen oder vom letzten Mal übrig (→ "Jetzt umwandeln")
@@ -112,10 +112,7 @@ Mitschrift:`;
 
   function onWorkerMessage({ data }) {
     if (data.type === 'progress') model.percent = data.percent;
-    if (data.type === 'ready') {
-      model.state = 'ready';
-      model.device = data.device;
-    }
+    if (data.type === 'ready') model.state = 'ready';
     if (data.type === 'result') {
       parts[data.id] = cleanText(data.text);
       waiting.delete(data.id);
@@ -125,7 +122,7 @@ Mitschrift:`;
     }
     if (data.type === 'error') {
       if (data.id === undefined) model.state = 'error';   // Modell ließ sich nicht laden
-      else failed.add(data.id);   // Ton bleibt in 'waiting' → "erneut versuchen" schickt ihn noch einmal
+      else failed.add(data.id);   // Ton bleibt in 'waiting' → "Jetzt umwandeln" schickt ihn noch einmal
       console.warn('Spracherkennung:', data.message);
     }
     render();
@@ -150,7 +147,7 @@ Mitschrift:`;
     worker.postMessage({ type: 'transcribe', id, audio: copy }, [copy.buffer]);
   }
 
-  // Nach einem Fehler: Modell (falls nötig) neu laden und die fehlgeschlagenen Abschnitte noch einmal schicken
+  // "Jetzt umwandeln": Modell (falls nötig) neu laden und die offenen Abschnitte noch einmal schicken
   function retry() {
     if (model.state === 'error') model.quality = null;
     ensureModel();
@@ -203,10 +200,20 @@ Mitschrift:`;
   /* =========================================================
      C. Aufnahme
      ========================================================= */
-  let rec = null;   // laufende Aufnahme (oder null)
+  let rec = null;           // laufende Aufnahme (oder null)
+  let starting = false;     // wird die Aufnahme gerade gestartet? (Doppeltipp → nicht zweimal starten)
 
   async function start() {
-    if (rec) return;
+    if (rec || starting) return;
+    starting = true;
+    try {
+      await startRecording();
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function startRecording() {
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setMessage('Das Mikrofon funktioniert nur, wenn die App über https:// geöffnet ist (z. B. GitHub Pages).');
       return;
@@ -276,7 +283,7 @@ Mitschrift:`;
     render();
   }
 
-  async function stop(automatic = false) {
+  function stop(automatic = false) {
     if (!rec) return;
     const r = rec;
     rec = null;
@@ -465,7 +472,7 @@ Mitschrift:`;
     const ids = [];
     try {
       const entries = await Datenbank.getAll('eintraege');
-      let order = entries.filter((e) => e.parentId === choice.parentId).reduce((max, e) => Math.max(max, e.order + 1), 0);
+      let order = Ordnerbaum.nextOrder(entries, choice.parentId);
       const items = [];
       pages.forEach((page, i) => {
         page.id = Datenbank.newId();

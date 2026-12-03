@@ -250,7 +250,7 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 .is-today .day-name { color: var(--text); }
 .is-today .day-num { background: var(--accent); color: #fff; font-weight: 600; }
 
-/* Fläche, in der die Einträge frei in der Höhe liegen */
+/* Fläche mit den 5 Plätzen für die Einträge eines Tages */
 .day-entries {
   position: relative;
   flex: 1;
@@ -270,8 +270,6 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;    /* Inhalt ganz oben */
-  align-items: stretch;
   gap: 4px;
   overflow: hidden;
   padding: 7px 9px 7px 11px;
@@ -584,6 +582,7 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  touch-action: none;   /* auf dem Tisch nichts scrollen oder zoomen */
 }
 
 /* Das weiße Blatt – Größe und Lage setzt js/mitschrift.js */
@@ -604,7 +603,6 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
   width: 100%;
   height: 100%;
 }
-.ms-desk { touch-action: none; }   /* auf dem Tisch nichts scrollen oder zoomen */
 
 /* Blätter-Reihe: "‹ 2 / 5 ›" unten in der Mitte des Tisches */
 .ms-pager {
@@ -907,6 +905,7 @@ body:not(.sidebar-open) .ms-bar { padding-left: 58px; }
   .ms-bar,
   body:not(.sidebar-open) .ms-bar { gap: 0; padding: 14px 6px 8px 50px; }
   .bar-btn { padding: 0 9px; font-size: 13px; }
+  .ms-title { display: none; }
 }
 
 /* ---------- 8. Ordner ---------- */
@@ -988,7 +987,6 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   color: var(--text-dim);
   transition: transform 0.2s var(--ease);
 }
-.of-row svg.of-chevron { width: 14px; height: 14px; }
 .of-row.is-open .of-chevron { transform: rotate(90deg); }
 
 .of-name {
@@ -1070,8 +1068,6 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   text-align: center;
 }
 
-/* Speichern-Modus ("Speichern unter"): Ziel + Knöpfe unten in der Spalte,
-   keine Vorschau, Blätter nur blass angezeigt */
 /* Leiste unten: gewählten Ordner umbenennen / löschen */
 .of-actions {
   display: flex;
@@ -1091,6 +1087,8 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
 }
 .of-actions .delete-btn { margin: 0; }
 
+/* Speichern-Modus ("Speichern unter"): Ziel + Knöpfe unten in der Spalte,
+   keine Vorschau, Blätter nur blass angezeigt */
 .of-save {
   display: flex;
   flex-direction: column;
@@ -1132,7 +1130,6 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   }
   .of-bar,
   body:not(.sidebar-open) .of-bar { padding: 14px 8px 8px 50px; }
-  .ms-title { display: none; }
   .of-preview-head { padding: 0 12px; }
   .ordner.is-saving .of-column { flex: 1; max-height: none; }
   .ordner.is-saving .of-preview { display: none; }

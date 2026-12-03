@@ -36,7 +36,6 @@ const Calendar = (() => {
   const weekEls = track.querySelectorAll('.week');   // [vorige, aktuelle, nächste] Woche
   const titleEl = $('cal-title');
   const entryDialog = $('entry-dialog');
-  const confirmDialog = $('confirm-dialog');
   const form = $('entry-form');
   const nameInput = $('field-name');
   const descInput = $('field-description');
@@ -124,7 +123,7 @@ const Calendar = (() => {
     for (const dayEntries of byDate.values()) {
       // nach Platz (oder alter Höhe) sortieren und lückenlos von oben durchnummerieren
       dayEntries.sort((a, b) => (a.slot ?? a.y ?? 0) - (b.slot ?? b.y ?? 0));
-      // ponytail: mehr als 5 alte Einträge an einem Tag landen alle auf dem letzten Platz (überlappen)
+      // Hinweis: mehr als 5 alte Einträge an einem Tag landen alle auf dem letzten Platz (überlappen)
       dayEntries.forEach((entry, i) => {
         entry.slot = Math.min(i, SLOTS - 1);
         delete entry.y;
@@ -151,10 +150,6 @@ const Calendar = (() => {
 
   function saveEntries() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
-  }
-
-  function makeId() {
-    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
 
 
@@ -379,11 +374,14 @@ const Calendar = (() => {
     g.columns.forEach((column) => column.day.classList.toggle('is-drop-target', column === target));
   }
 
-  // Die Tagesspalte, deren Mitte der Mitte des Eintrags am nächsten ist
+  // Waagrechter Abstand zwischen der Mitte einer Tagesspalte und der Mitte des gezogenen Eintrags
+  function columnDistance(g, column) {
+    return Math.abs(column.area.left + column.area.width / 2 - (g.rect.left + g.dx + g.rect.width / 2));
+  }
+
+  // Die Tagesspalte, die dem Eintrag am nächsten ist
   function nearestColumn(g) {
-    const centerX = g.rect.left + g.dx + g.rect.width / 2;
-    const distance = (column) => Math.abs(column.area.left + column.area.width / 2 - centerX);
-    return g.columns.reduce((best, column) => (distance(column) < distance(best) ? column : best));
+    return g.columns.reduce((best, column) => (columnDistance(g, column) < columnDistance(g, best) ? column : best));
   }
 
   // Loslassen: Einträge stehen an jedem Tag lückenlos von oben.
@@ -394,9 +392,7 @@ const Calendar = (() => {
   function dropEntry() {
     const g = gesture;
     const entry = entries.find((e) => e.id === g.entryEl.dataset.id);
-    const centerX = g.rect.left + g.dx + g.rect.width / 2;
-    const columnsByDistance = [...g.columns].sort((a, b) =>
-      Math.abs(a.area.left + a.area.width / 2 - centerX) - Math.abs(b.area.left + b.area.width / 2 - centerX));
+    const columnsByDistance = [...g.columns].sort((a, b) => columnDistance(g, a) - columnDistance(g, b));
 
     let target = null;
     let slot = null;
@@ -516,7 +512,7 @@ const Calendar = (() => {
         alert('Diese Woche ist schon voll (5 Einträge pro Tag).');
         return false;
       }
-      editingEntry = { id: makeId(), ...place, ...data };
+      editingEntry = { id: Datenbank.newId(), ...place, ...data };
       entries.push(editingEntry);
     }
 
@@ -525,11 +521,12 @@ const Calendar = (() => {
     return true;
   }
 
-  function deleteEditingEntry() {
+  // Mülleimer: erst nach "Ja" löschen
+  async function deleteEditingEntry() {
+    if (!(await Rueckfrage.ask('Wirklich löschen?'))) return;
     entries = entries.filter((entry) => entry !== editingEntry);
     compactDay(editingEntry.date);   // die anderen rücken nach oben
     saveEntries();
-    confirmDialog.close();
     entryDialog.close();
     renderAll();
   }
@@ -635,9 +632,7 @@ const Calendar = (() => {
     // Fenster
     form.addEventListener('submit', onSubmit);
     $('cancel-btn').addEventListener('click', () => entryDialog.close());
-    deleteBtn.addEventListener('click', () => confirmDialog.showModal());
-    $('confirm-no').addEventListener('click', () => confirmDialog.close());
-    $('confirm-yes').addEventListener('click', deleteEditingEntry);
+    deleteBtn.addEventListener('click', deleteEditingEntry);
     $('link-pick').addEventListener('click', pickLinks);
     $('link-open-all').addEventListener('click', () => openLinked(null));
   }

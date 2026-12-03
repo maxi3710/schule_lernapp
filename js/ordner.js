@@ -205,21 +205,11 @@ const Ordner = (() => {
     renderPreview();
   }
 
-  // Alles, was in einem Ordner liegt – auch in Unterordnern, beliebig tief
-  function allInside(folderId) {
-    const result = [];
-    for (const child of entries.filter((entry) => entry.parentId === folderId)) {
-      result.push(child);
-      if (child.kind === 'folder') result.push(...allInside(child.id));
-    }
-    return result;
-  }
-
   // Ordner (samt Inhalt) oder Blatt löschen – erst nach "Ja"
   async function deleteEntry() {
     const entry = actionTarget();
     if (!entry) return;
-    const inside = entry.kind === 'folder' ? allInside(entry.id) : [];
+    const inside = entry.kind === 'folder' ? Ordnerbaum.allInside(entries, entry.id) : [];
     const sheets = inside.filter((e) => e.kind === 'sheet').length;
     const folders = inside.length - sheets;
     const parts = [];

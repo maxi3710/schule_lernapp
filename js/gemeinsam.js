@@ -37,7 +37,10 @@ const Datenbank = (() => {
           db.onversionchange = () => db.close();   // eine neuere App-Version (anderer Tab) nicht blockieren
           resolve(db);
         };
-        request.onerror = () => reject(request.error);
+        request.onerror = () => {
+          opening = null;   // beim nächsten Zugriff neu versuchen
+          reject(request.error);
+        };
       });
     }
     return opening;
@@ -206,15 +209,21 @@ const Ordnerbaum = (() => {
       .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.order - b.order);
   }
 
-  // Alle Blätter in einem Ordner – auch in Unterordnern – in Baum-Reihenfolge
-  function sheetsInside(entries, folderId) {
-    const result = [];
-    for (const child of children(entries, folderId)) {
-      if (child.kind === 'sheet') result.push(child);
-      else result.push(...sheetsInside(entries, child.id));
-    }
-    return result;
+  // Alles in einem Ordner – auch in Unterordnern, beliebig tief – in Baum-Reihenfolge
+  function allInside(entries, folderId) {
+    return children(entries, folderId).flatMap((child) =>
+      child.kind === 'folder' ? [child, ...allInside(entries, child.id)] : [child]);
   }
 
-  return { children, sheetsInside };
+  // Nur die Blätter darin
+  function sheetsInside(entries, folderId) {
+    return allInside(entries, folderId).filter((entry) => entry.kind === 'sheet');
+  }
+
+  // Position für einen neuen Eintrag: ans Ende des Ordners
+  function nextOrder(entries, parentId) {
+    return entries.filter((e) => e.parentId === parentId).reduce((max, e) => Math.max(max, e.order + 1), 0);
+  }
+
+  return { children, allInside, sheetsInside, nextOrder };
 })();

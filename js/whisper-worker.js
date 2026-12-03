@@ -104,6 +104,6 @@ async function handle(data) {
       post({ type: 'result', id: data.id, text: output.text.trim() });
     }
   } catch (error) {
-    post({ type: 'error', id: data.id, message: String(error && error.message ? error.message : error) });
+    post({ type: 'error', id: data.id, message: String(error?.message ?? error) });
   }
 }

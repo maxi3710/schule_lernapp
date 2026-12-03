@@ -234,7 +234,7 @@
       </div>
 
       <!-- Vorschau (rechts): nur ansehen, nichts verändern -->
-      <div class="of-preview" id="of-preview">
+      <div class="of-preview">
         <header class="of-preview-head" id="of-preview-head" hidden>
           <span class="of-preview-name" id="of-preview-name"></span>
           <button type="button" class="btn primary" id="of-edit">In Mitschrift bearbeiten</button>
@@ -355,17 +355,6 @@
     </form>
   </dialog>
 
-  <!-- ===== Fenster: Löschen bestätigen ===== -->
-  <dialog class="dialog small" id="confirm-dialog">
-    <div class="confirm-inner">
-      <p>Wirklich löschen?</p>
-      <div class="dialog-actions">
-        <button type="button" class="btn" id="confirm-no">Nein</button>
-        <button type="button" class="btn danger" id="confirm-yes">Ja</button>
-      </div>
-    </div>
-  </dialog>
-
   <!-- ===== Fenster: Ordner und Mitschriften für einen Kalender-Eintrag auswählen (js/verknuepfung.js) ===== -->
   <dialog class="dialog" id="link-dialog">
     <div class="link-dialog-inner">
@@ -381,7 +370,7 @@
     </div>
   </dialog>
 
-  <!-- ===== Fenster: Rückfrage mit Ja/Nein (z. B. Ordner löschen, Text setzt js/gemeinsam.js) ===== -->
+  <!-- ===== Fenster: Rückfrage mit Ja/Nein (z. B. "Wirklich löschen?", Text setzt js/gemeinsam.js) ===== -->
   <dialog class="dialog small" id="ask-dialog">
     <div class="confirm-inner">
       <p id="ask-text">Wirklich löschen?</p>
@@ -409,8 +398,8 @@
   </dialog>
 
   <!-- Erst die gemeinsamen Helfer, dann die Module, zuletzt app.js (startet alles) -->
-  <script src="js/calendar.js"></script>
   <script src="js/gemeinsam.js"></script>
+  <script src="js/calendar.js"></script>
   <script src="js/mitschrift.js"></script>
   <script src="js/ordner.js"></script>
   <script src="js/verknuepfung.js"></script>

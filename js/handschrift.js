@@ -332,5 +332,5 @@ const Handschrift = (() => {
     };
   }
 
-  return { write, loadFont };
+  return { write };
 })();

@@ -303,7 +303,7 @@ const Mitschrift = (() => {
   // Canvas-Pixel = CSS-Größe × devicePixelRatio × OVERSAMPLE.
   // Das Canvas hat also bis zu doppelt so viele Pixel (je Richtung) wie der Bildschirm;
   // der Browser verkleinert es beim Anzeigen → Kanten werden besonders weich und sauber.
-  // ponytail: stark hineingezoomt wird die Auflösung bei MAX_CANVAS_PIXELS gedeckelt (etwas weicher);
+  // Hinweis: stark hineingezoomt wird die Auflösung bei MAX_CANVAS_PIXELS gedeckelt (etwas weicher);
   // ganz scharf ginge nur mit einem Canvas, das bloß den sichtbaren Ausschnitt malt.
   function resizeCanvases() {
     const screenDpr = window.devicePixelRatio || 1;
@@ -548,7 +548,7 @@ const Mitschrift = (() => {
   // Ein Bild beim Zeichnen: Der laufende Strich (+ Vorhersage) liegt auf der
   // oberen Ebene und wird jedes Bild komplett neu gemalt – das ist schnell,
   // weil es nur eine einzige Fläche ist. Erst beim Absetzen kommt er aufs Blatt.
-  // ponytail: bei extrem langen Strichen (Tausende Punkte) wird das teurer;
+  // Hinweis: bei extrem langen Strichen (Tausende Punkte) wird das teurer;
   // dann fertige Stücke vorab auf ein eigenes Zwischen-Canvas malen.
   // Geleert wird nur der Bereich, in dem zuletzt gemalt wurde – das spart bei der
   // hohen Auflösung viel Arbeit und hält das Zeichnen flüssig.
@@ -1407,7 +1407,8 @@ const Mitschrift = (() => {
       if (!existing && info.parentId && !(await Datenbank.get('eintraege', info.parentId))) info.parentId = null;
       const entry = existing
         ? { ...existing, name: info.name }   // Ort und Position bleiben, wie sie in der Datenbank stehen
-        : { id: sheet.id, kind: 'sheet', name: info.name, parentId: info.parentId, order: await nextOrder(info.parentId) };
+        : { id: sheet.id, kind: 'sheet', name: info.name, parentId: info.parentId,
+            order: Ordnerbaum.nextOrder(await Datenbank.getAll('eintraege'), info.parentId) };   // ans Ende des Ordners
       await Datenbank.put([['blaetter', sheet], ['eintraege', entry]]);
     } catch (error) {
       alert('Speichern hat leider nicht geklappt.\n' + error);
@@ -1419,12 +1420,6 @@ const Mitschrift = (() => {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => (saveBtn.textContent = 'Speichern'), 1400);
     return true;
-  }
-
-  // Neue Blätter kommen ans Ende ihres Ordners
-  async function nextOrder(parentId) {
-    const entries = await Datenbank.getAll('eintraege');
-    return entries.filter((e) => e.parentId === parentId).reduce((max, e) => Math.max(max, e.order + 1), 0);
   }
 
   // Ungespeicherte Änderungen nicht verlieren: das aktuelle Blatt vorher speichern
