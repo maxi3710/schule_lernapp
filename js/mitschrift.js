@@ -54,7 +54,8 @@ const Mitschrift = (() => {
   const ZOOM_STEP = 0.25;                     // Zoom-Knöpfe: je 25 % der normalen Größe
   const ZOOM_MIN = 0.5;                       // 50 %
   const ZOOM_MAX = 3;                         // 300 %
-  const MAX_CANVAS_PIXELS = 12e6;             // größer darf ein Canvas nicht werden (Speicher, v. a. iPad)
+  const MAX_CANVAS_PIXELS = 16e6;             // größer darf ein Canvas nicht werden (Safari auf iPad/iPhone: höchstens ca. 16,7 Mio.)
+  const OVERSAMPLE = 2;                       // so viel feiner als der Bildschirm wird gemalt → glattere, schönere Schrift
 
   const LAST_SHEET_KEY = 'schulapp.mitschrift.zuletzt';
   const MENU_POS_KEY = 'schulapp.mitschrift.menue';
@@ -97,7 +98,9 @@ const Mitschrift = (() => {
   let sheet = null;           // Inhalt des aktuellen Blattes { id, width, height, strokes }
   let info = { name: '', parentId: null };   // Name und Ort (Ordner-id, null = oberste Ebene)
   let loading = null;         // läuft gerade das Laden des zuletzt benutzten Blattes?
-  let scale = 1;              // Gerätepixel pro Blatt-Einheit
+  let scale = 1;              // Canvas-Pixel pro Blatt-Einheit
+  let grainPixel = 1;         // so viele Canvas-Pixel ist ein Körnchen von Bleistift/Farbstift groß
+  let liveBox = null;         // Bereich der oberen Ebene, in dem zuletzt gemalt wurde (nur der wird geleert)
   let paperBox = null;        // Lage des Blattes auf dem Tisch (CSS-Pixel)
   let fitWidth = 0;           // so breit ist das Blatt bei Zoom 100 % (passt genau auf den Tisch)
   let view = { zoom: 1, cx: 0.5, cy: 0.5 };   // Zoom und welcher Punkt des Blattes (Anteil 0 … 1) in der Tischmitte liegt
@@ -227,7 +230,9 @@ const Mitschrift = (() => {
     touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (touches.size !== 2 || (gesture && gesture.pointerType !== 'touch')) return;   // der Stift zeichnet gerade → nicht zoomen
     if (gesture) cancelGesture();   // der erste Finger hat schon "gezeichnet" → war kein Strich
-    for (const id of touches.keys()) desk.setPointerCapture(id);
+    for (const id of touches.keys()) {
+      try { desk.setPointerCapture(id); } catch (error) { /* Finger schon weg */ }
+    }
     const mid = pinchMiddle();
     pinch = {
       zoom: view.zoom,
@@ -279,11 +284,15 @@ const Mitschrift = (() => {
     orientationBtn.setAttribute('aria-label', label);
   }
 
-  // Canvas-Pixel = CSS-Größe × devicePixelRatio → scharf auf hochauflösenden Displays.
+  // Canvas-Pixel = CSS-Größe × devicePixelRatio × OVERSAMPLE.
+  // Das Canvas hat also bis zu doppelt so viele Pixel (je Richtung) wie der Bildschirm;
+  // der Browser verkleinert es beim Anzeigen → Kanten werden besonders weich und sauber.
   // ponytail: stark hineingezoomt wird die Auflösung bei MAX_CANVAS_PIXELS gedeckelt (etwas weicher);
   // ganz scharf ginge nur mit einem Canvas, das bloß den sichtbaren Ausschnitt malt.
   function resizeCanvases() {
-    const dpr = Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_CANVAS_PIXELS / (paperBox.width * paperBox.height)));
+    const screenDpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(screenDpr * OVERSAMPLE, Math.sqrt(MAX_CANVAS_PIXELS / (paperBox.width * paperBox.height)));
+    grainPixel = Math.max(1, dpr / screenDpr);   // Körnung bleibt so grob wie bisher (1 Körnchen ≈ 1 Bildschirmpixel)
     const width = Math.round(paperBox.width * dpr);
     const height = Math.round(paperBox.height * dpr);
     for (const canvas of [baseCanvas, liveCanvas]) {
@@ -294,6 +303,8 @@ const Mitschrift = (() => {
     // Ab jetzt zeichnen beide Canvas direkt in Blatt-Einheiten
     baseCtx.setTransform(scale, 0, 0, scale, 0, 0);
     liveCtx.setTransform(scale, 0, 0, scale, 0, 0);
+    liveBox = null;
+    clearCanvas(liveCtx);
     renderAll();
     renderFrame();
   }
@@ -446,7 +457,9 @@ const Mitschrift = (() => {
     const key = stroke.color + stroke.tool;
     if (!saved.cache.has(key)) {
       const pattern = ctx.createPattern(grainTile(stroke.color, ink), 'repeat');
-      pattern.setTransform(new DOMMatrix([1 / unitScale, 0, 0, 1 / unitScale, 0, 0]));   // 1 Musterpixel = 1 Gerätepixel
+      // 1 Musterpixel = 1 Bildschirmpixel (auf dem großen Blatt-Canvas grainPixel Canvas-Pixel)
+      const px = ctx === baseCtx || ctx === liveCtx ? grainPixel : 1;
+      pattern.setTransform(new DOMMatrix([px / unitScale, 0, 0, px / unitScale, 0, 0]));
       saved.cache.set(key, pattern);
     }
     return saved.cache.get(key);
@@ -505,9 +518,26 @@ const Mitschrift = (() => {
   // weil es nur eine einzige Fläche ist. Erst beim Absetzen kommt er aufs Blatt.
   // ponytail: bei extrem langen Strichen (Tausende Punkte) wird das teurer;
   // dann fertige Stücke vorab auf ein eigenes Zwischen-Canvas malen.
+  // Geleert wird nur der Bereich, in dem zuletzt gemalt wurde – das spart bei der
+  // hohen Auflösung viel Arbeit und hält das Zeichnen flüssig.
   function renderFrame() {
-    clearCanvas(liveCtx);
-    if (current) drawStroke(liveCtx, current, predicted);
+    if (liveBox) clearBox(liveCtx, liveBox);
+    liveBox = null;
+    if (!current || !current.points.length) return;
+    drawStroke(liveCtx, current, predicted);
+    liveBox = strokeBox({ ...current, points: current.points.concat(predicted) });
+  }
+
+  // Einen Bereich (in Blatt-Einheiten) eines Canvas leeren, auf ganze Pixel aufgerundet
+  function clearBox(ctx, box) {
+    const x0 = Math.floor(box.minX * scale) - 2;
+    const y0 = Math.floor(box.minY * scale) - 2;
+    const x1 = Math.ceil(box.maxX * scale) + 2;
+    const y1 = Math.ceil(box.maxY * scale) + 2;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.restore();
   }
 
   // Gemalt wird höchstens einmal pro Bildschirmbild (requestAnimationFrame)
@@ -598,12 +628,19 @@ const Mitschrift = (() => {
     if (gesture) {
       // Der Stift kommt, während ein Finger "zeichnet" → das war der Handballen
       if (event.pointerType === 'pen' && gesture.pointerType === 'touch') cancelGesture();
+      // Ganz schnell abgesetzt und wieder aufgesetzt: Manchmal kommt das "Absetzen" des
+      // ersten Punktes zu spät oder gar nicht. Dann den ersten Strich jetzt fertig machen,
+      // statt den neuen zu verwerfen → beide Punkte landen auf dem Blatt.
+      else if (event.pointerType !== 'touch' && event.pointerId !== gesture.pointerId) endGesture();
       else return;
     }
     if (!ready || !activeTool || event.button !== 0) return;
 
     hideOptions();
-    paper.setPointerCapture(event.pointerId);   // Bewegungen kommen auch außerhalb des Blattes an
+    // Bewegungen kommen auch außerhalb des Blattes an. Bei ganz schnellen Tipps ist der
+    // Stift manchmal schon wieder weg → das wirft einen Fehler. Den fangen wir ab,
+    // sonst ginge der Punkt verloren.
+    try { paper.setPointerCapture(event.pointerId); } catch (error) { /* Punkt trotzdem zeichnen */ }
     gesture = {
       pointerId: event.pointerId,
       pointerType: event.pointerType,
@@ -660,6 +697,11 @@ const Mitschrift = (() => {
   function onPointerUp(event) {
     if (event.pointerType === 'touch') eraserCursor.hidden = true;
     if (!gesture || event.pointerId !== gesture.pointerId) return;
+    endGesture();
+  }
+
+  // Berührung beenden: ein Strich kommt sofort aufs Blatt (nicht erst beim nächsten Bild)
+  function endGesture() {
     const tool = gesture.tool;
     gesture = null;
     if (tool !== 'radierer') finishStroke();
@@ -1307,6 +1349,13 @@ const Mitschrift = (() => {
     paper.addEventListener('pointermove', onPointerMove);
     paper.addEventListener('pointerup', onPointerUp);
     paper.addEventListener('pointercancel', onPointerUp);
+    paper.addEventListener('lostpointercapture', onPointerUp);   // falls das "Absetzen" verloren geht
+    // Safari (iPad) wartet bei schnellen Tipps sonst auf einen möglichen Doppeltipp und
+    // verschluckt dabei den zweiten Punkt. preventDefault schaltet diese Erkennung ab.
+    paper.addEventListener('touchstart', (event) => {
+      if (event.target.tagName === 'CANVAS') event.preventDefault();
+    }, { passive: false });
+    paper.addEventListener('dblclick', (event) => event.preventDefault());
     paper.addEventListener('pointerleave', () => {
       if (!gesture) eraserCursor.hidden = true;
     });
