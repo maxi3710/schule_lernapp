@@ -20,6 +20,9 @@
 import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
 
 env.allowLocalModels = false;   // Modelle immer von Hugging Face (danach aus dem Browser-Speicher)
+// Mehrere Rechenkerne gleichzeitig (geht nur mit Cross-Origin-Isolation, siehe sw.js).
+// Einer bleibt frei, damit die App (z. B. Schreiben in der Mitschrift) flüssig bleibt.
+if (self.crossOriginIsolated) env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1));
 
 const MODELS = {
   schnell: 'onnx-community/whisper-base',    // ca. 80 MB (Prozessor) bzw. 200 MB (Grafikchip)

@@ -15,6 +15,11 @@
    Etwa alle 20–28 Sekunden wird an einer leisen Stelle (Sprechpause)
    ein Abschnitt abgeschnitten und an Whisper geschickt. Nach "Stopp"
    ist also nur noch der letzte Abschnitt übrig.
+
+   Damit nichts verloren geht, wird jeder Abschnitt sofort in der
+   Datenbank gesichert ('tonstuecke') und erst gelöscht, wenn sein
+   Text da ist. Stürzt der Browser ab oder fehlt das Internet für die
+   Spracherkennung, kann der Rest später umgewandelt werden.
    ========================================================= */
 
 const Diktat = (() => {
@@ -52,9 +57,9 @@ Mitschrift:`;
 
   function loadSaved() {
     try {
-      return { text: '', summary: '', date: null, ...JSON.parse(localStorage.getItem(STORE_KEY)) };
+      return { text: '', summary: '', date: null, parts: [], ...JSON.parse(localStorage.getItem(STORE_KEY)) };
     } catch {
-      return { text: '', summary: '', date: null };
+      return { text: '', summary: '', date: null, parts: [] };
     }
   }
   function store() {
@@ -65,7 +70,7 @@ Mitschrift:`;
     }
   }
 
-  let saved = loadSaved();      // aktueller Text und Zusammenfassung (bleiben beim Neuladen erhalten)
+  let saved = loadSaved();      // Text (auch je Abschnitt) und Zusammenfassung – bleiben beim Neuladen erhalten
   let message = '';             // Hinweis unter dem Aufnahme-Knopf
 
 
@@ -77,18 +82,24 @@ Mitschrift:`;
      ========================================================= */
   let worker = null;
   const model = { state: 'none', percent: 0, device: null, quality: null };   // state: none | loading | ready | error
-  let parts = [];               // erkannter Text je Abschnitt (in Reihenfolge)
+  let parts = saved.parts;     // erkannter Text je Abschnitt (in Reihenfolge)
   const waiting = new Map();    // Abschnitte, die noch nicht erkannt sind: id → Ton
-  const failed = new Set();     // … davon fehlgeschlagen (→ "Erkennung erneut versuchen")
-  let nextId = 0;
+  const failed = new Set();     // … davon fehlgeschlagen oder vom letzten Mal übrig (→ "Jetzt umwandeln")
+  let nextId = parts.length;
+  let converted = false;        // wurde seit dem Öffnen der App etwas umgewandelt? (für "Fertig.")
 
   function ensureModel() {
     const quality = qualityEl.value;
     if (!worker) {
       worker = new Worker('js/whisper-worker.js', { type: 'module' });
       worker.onmessage = onWorkerMessage;
+      // Worker konnte gar nicht starten (z. B. Bibliothek offline nicht ladbar):
+      // alles Offene gilt als fehlgeschlagen, beim nächsten Versuch gibt es einen neuen Worker
       worker.onerror = () => {
+        worker.terminate();
+        worker = null;
         model.state = 'error';
+        for (const id of waiting.keys()) failed.add(id);
         render();
       };
     }
@@ -108,7 +119,9 @@ Mitschrift:`;
     if (data.type === 'result') {
       parts[data.id] = cleanText(data.text);
       waiting.delete(data.id);
+      converted = true;
       updateText();
+      forgetAudio(data.id);   // Text ist gespeichert → Ton wird nicht mehr gebraucht
     }
     if (data.type === 'error') {
       if (data.id === undefined) model.state = 'error';   // Modell ließ sich nicht laden
@@ -122,12 +135,17 @@ Mitschrift:`;
     return INVENTED.some((pattern) => pattern.test(text)) ? '' : text.trim();
   }
 
-  // Abschnitt an Whisper schicken (Stille wird übersprungen)
+  // Abschnitt sichern und an Whisper schicken (Stille wird übersprungen)
   function recognize(audio) {
     if (rms(audio) < SILENCE_RMS) return;
     const id = nextId++;
     parts[id] = '';
     waiting.set(id, audio);
+    keepAudio(id, audio);
+    if (!worker) {
+      failed.add(id);   // Spracherkennung fehlt gerade → später mit "Jetzt umwandeln"
+      return;
+    }
     const copy = audio.slice();
     worker.postMessage({ type: 'transcribe', id, audio: copy }, [copy.buffer]);
   }
@@ -146,8 +164,39 @@ Mitschrift:`;
   }
 
   function updateText() {
+    saved.parts = parts;
     saved.text = parts.filter(Boolean).join(' ');
     store();
+  }
+
+  // Ton eines Abschnitts in der Datenbank sichern bzw. löschen.
+  // Als 16-Bit-Zahlen (Int16) gespeichert: halb so viel Platz, klingt für Whisper gleich.
+  function keepAudio(id, audio) {
+    const int16 = new Int16Array(audio.length);
+    for (let i = 0; i < audio.length; i++) int16[i] = Math.max(-1, Math.min(1, audio[i])) * 32767;
+    Datenbank.put([['tonstuecke', { id, audio: int16 }]]).catch((error) => console.warn('Ton nicht gesichert:', error));
+  }
+  function forgetAudio(id) {
+    Datenbank.remove([['tonstuecke', id]]).catch(() => {});
+  }
+
+  // Beim Start: Abschnitte, die beim letzten Mal nicht mehr umgewandelt wurden
+  async function restoreAudio() {
+    let pieces = [];
+    try {
+      pieces = await Datenbank.getAll('tonstuecke');
+    } catch (error) {
+      console.warn('Gesicherter Ton nicht lesbar:', error);
+    }
+    for (const { id, audio } of pieces) {
+      const float = new Float32Array(audio.length);
+      for (let i = 0; i < audio.length; i++) float[i] = audio[i] / 32768;
+      waiting.set(id, float);
+      failed.add(id);   // wartet auf "Jetzt umwandeln"
+      if (parts[id] === undefined) parts[id] = '';
+      nextId = Math.max(nextId, id + 1);
+    }
+    render();
   }
 
 
@@ -166,7 +215,7 @@ Mitschrift:`;
     const ctx = new AudioContext();
     ctx.resume();
 
-    if ((saved.text.trim() || saved.summary.trim()) &&
+    if ((saved.text.trim() || saved.summary.trim() || waiting.size) &&
         !(await Rueckfrage.ask('Neues Diktat starten?', 'Der bisherige Text und die Zusammenfassung werden ersetzt.'))) {
       ctx.close();
       return;
@@ -205,8 +254,9 @@ Mitschrift:`;
     waiting.clear();
     failed.clear();
     nextId = 0;
-    saved = { text: '', summary: '', date: new Date().toISOString() };
+    saved = { text: '', summary: '', date: new Date().toISOString(), parts };
     store();
+    Datenbank.clear('tonstuecke').catch(() => {});
     textEl.value = '';
     summaryEl.value = '';
     setMessage('');
@@ -475,12 +525,13 @@ Mitschrift:`;
     // Statuszeile: Modell laden → Aufnahme → noch zu erkennen → fertig
     let status = '';
     if (model.state === 'loading') status = `Spracherkennung wird geladen … ${model.percent} % (nur beim ersten Mal)`;
-    else if (model.state === 'error') status = 'Die Spracherkennung konnte nicht geladen werden. Internetverbindung prüfen.';
+    else if (model.state === 'error' && recording) status = 'Die Spracherkennung konnte nicht geladen werden (kein Internet?). Die Aufnahme wird trotzdem gesichert und kann später umgewandelt werden.';
+    else if (model.state === 'error') status = 'Die Spracherkennung konnte nicht geladen werden. Internetverbindung prüfen, dann „Jetzt umwandeln“.';
     else if (busy > 0) status = `Wird in Text umgewandelt … noch ${busy === 1 ? '1 Abschnitt' : busy + ' Abschnitte'}`;
-    else if (failed.size > 0) status = `${failed.size === 1 ? '1 Abschnitt konnte' : failed.size + ' Abschnitte konnten'} nicht erkannt werden.`;
+    else if (failed.size > 0) status = `${failed.size === 1 ? '1 Abschnitt ist' : failed.size + ' Abschnitte sind'} noch nicht in Text umgewandelt (gesichert).`;
     else if (recording) status = 'Aufnahme läuft. Der Text erscheint nach und nach.';
-    else if (parts.length && saved.text) status = 'Fertig.';   // nur direkt nach einer Aufnahme
-    if (recording && model.state !== 'error') status += ' Bildschirm an und App offen lassen.';
+    else if (converted && saved.text) status = 'Fertig.';   // nur direkt nach dem Umwandeln
+    if (recording) status += ' Bildschirm an und App offen lassen.';
     $('dk-status').textContent = status;
     $('dk-message').textContent = message;
     $('dk-message').hidden = !message;
@@ -525,18 +576,25 @@ Mitschrift:`;
       render();
     });
 
-    // Bildschirm-Sperre geht beim Wechsel in einen anderen Tab verloren → zurückholen
     document.addEventListener('visibilitychange', () => {
-      if (rec && document.visibilityState === 'visible') keepScreenOn();
+      if (!rec) return;
+      // Bildschirm-Sperre geht beim Wechsel in eine andere App verloren → zurückholen
+      if (document.visibilityState === 'visible') keepScreenOn();
+      // App wird verlassen → bisherigen Ton sofort sichern (falls der Browser die Seite beendet)
+      else cutSegment(rec, true);
     });
-    // Warnen, bevor eine laufende Aufnahme durch Schließen verloren geht
+    // Warnen, bevor eine laufende Aufnahme durch Schließen endet
     window.addEventListener('beforeunload', (event) => {
-      if (!rec && !waiting.size) return;
+      if (!rec) return;
       event.preventDefault();
       event.returnValue = '';
     });
     render();
+    restoreAudio();
   }
 
-  return { init };
+  // Läuft gerade eine Aufnahme oder Umwandlung? (dann darf die Seite nicht neu laden, siehe app.js)
+  const isBusy = () => Boolean(rec) || waiting.size > failed.size;
+
+  return { init, isBusy };
 })();

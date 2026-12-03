@@ -2,7 +2,7 @@
    Gemeinsame Helfer
    ---------------------------------------------------------
    Dinge, die mehrere Bereiche brauchen:
-     1. Datenbank (IndexedDB) für Mitschriften und Ordner
+     1. Datenbank (IndexedDB) für Mitschriften, Ordner und Diktat-Ton
      2. Namensfenster ("Neues Blatt", "Neuer Ordner", Umbenennen)
      3. Rückfrage mit Ja/Nein (z. B. "Wirklich löschen?")
      4. Ordnerbaum-Helfer (Reihenfolge, Blätter in einem Ordner)
@@ -12,7 +12,7 @@
 /* =========================================================
    1. Datenbank
    ---------------------------------------------------------
-   Zwei Speicher:
+   Drei Speicher:
    - 'blaetter':  Inhalt eines Blattes  { id, width, height, strokes }
    - 'eintraege': Ordner und Blätter im Ordnerbaum
                   { id, kind: 'folder' | 'sheet', name, parentId, order }
@@ -20,6 +20,8 @@
                   order    = Position innerhalb dieses Ordners
    Ein Blatt hat in beiden Speichern dieselbe id. Der Ordnerbaum
    braucht so nur die kleinen Einträge, nicht alle Striche.
+   - 'tonstuecke': Diktat-Abschnitte, die noch nicht in Text
+                   umgewandelt sind  { id, audio }  (siehe js/diktat.js)
    ========================================================= */
 
 const Datenbank = (() => {
@@ -28,7 +30,7 @@ const Datenbank = (() => {
   function open() {
     if (!opening) {
       opening = new Promise((resolve, reject) => {
-        const request = indexedDB.open('schulapp', 2);
+        const request = indexedDB.open('schulapp', 3);
         request.onupgradeneeded = (event) => upgrade(request.result, request.transaction, event.oldVersion);
         request.onsuccess = () => {
           const db = request.result;
@@ -53,6 +55,7 @@ const Datenbank = (() => {
         });
       };
     }
+    if (oldVersion < 3) db.createObjectStore('tonstuecke', { keyPath: 'id' });
   }
 
   // Eine Transaktion ausführen und warten, bis sie fertig ist
@@ -93,6 +96,9 @@ const Datenbank = (() => {
         for (const [store, id] of items) t.objectStore(store).delete(id);
       });
     },
+
+    // Einen ganzen Speicher leeren
+    clear: (store) => run(store, 'readwrite', (t) => t.objectStore(store).clear()),
 
     // Neue, eindeutige id (Zeit + Zufall)
     newId: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
