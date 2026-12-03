@@ -127,10 +127,10 @@ const Ordner = (() => {
     const isDouble = lastClick.id === entry.id && now - lastClick.time < DOUBLE_CLICK_MS;
     lastClick = { id: entry.id, time: isDouble ? 0 : now };
 
-    // Ordner: ein Doppelklick zählt wie ein Klick – sonst ginge der Ordner gleich wieder zu
+    // Ordner: jeder Klick klappt sofort auf bzw. zu – auch ganz schnell hintereinander
     if (entry.kind === 'folder') {
       selectedSheetId = null;   // ab jetzt gilt die Leiste unten wieder dem Ordner
-      if (!isDouble) toggleFolder(entry);
+      toggleFolder(entry);
     } else if (!saveMode) {
       selectedSheetId = entry.id;   // Blatt antippen: auswählen (zum Umbenennen/Löschen)
       if (isDouble || event.detail === 0) openPreview(entry.id);   // Doppelklick (Tastatur: Enter) → Vorschau
