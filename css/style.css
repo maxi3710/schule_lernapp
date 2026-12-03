@@ -1,0 +1,998 @@
+/* =========================================================
+   Schul-App – Design
+   1. Farben & Grundlagen   2. Seitenleiste   3. Kalender
+   4. Einträge              5. Fenster        6. Handy
+   7. Mitschrift, 8. Ordner, 9. Namensfenster (ganz unten, mit eigenen Handy-Regeln)
+   ========================================================= */
+
+/* ---------- 1. Farben & Grundlagen ---------- */
+:root {
+  --bg-sidebar: #18181b;              /* Seitenleiste: dunkelgrau */
+  --bg-main: #232327;                 /* Hauptbereich: etwas heller */
+  --bg-raised: #2c2c31;               /* Fenster */
+  --bg-today: rgba(255, 255, 255, 0.04);
+  --line: rgba(255, 255, 255, 0.07);  /* dezente Trennlinien */
+  --text: #e7e7ea;
+  --text-dim: #8d8d94;
+  --accent: #7389ad;                  /* gedämpftes Blau (Plus, heutiger Tag) */
+  --danger: #b05a5a;
+  --sidebar-w: clamp(270px, 25vw, 390px);     /* ca. ein Viertel der Breite */
+  --ease: cubic-bezier(0.22, 0.8, 0.3, 1);    /* weiche Bewegungskurve */
+}
+
+/* Gedämpfte Farben je Typ (werden über --c weitergegeben) */
+.type-test        { --c: #c46a6a; }  /* Rot */
+.type-hausaufgabe { --c: #c98652; }  /* Orange */
+.type-sonstiges   { --c: #c2a85c; }  /* Gelb */
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body { height: 100%; margin: 0; }
+
+body {
+  display: flex;
+  height: 100vh;
+  height: 100dvh;       /* Handy: berücksichtigt die Adressleiste */
+  overflow: hidden;
+  background: var(--bg-main);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* Nirgends Text markieren – außer in Eingabefeldern (siehe unten) */
+  user-select: none;
+  -webkit-user-select: none;
+}
+input, textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;   /* kein Doppeltipp-Zoom */
+}
+
+/* Alle Symbole sind Linien-Icons */
+button svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.icon-btn {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-dim);
+  transition: background 0.15s, color 0.15s;
+}
+.icon-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+
+/* ---------- 2. Seitenleiste ---------- */
+.sidebar-toggle {
+  position: fixed;
+  top: 14px;
+  left: 10px;
+  z-index: 30;
+}
+
+.sidebar {
+  flex: 0 0 var(--sidebar-w);
+  width: var(--sidebar-w);
+  padding: 14px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: var(--bg-sidebar);
+  /* klare Trennung zum Kalender: Linie + Schatten (Schatten nur, wenn offen) */
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  position: relative;
+  z-index: 1;
+  /* eingeklappt: nach links aus dem Bild schieben */
+  margin-left: calc(-1 * var(--sidebar-w));
+  transition: margin-left 0.3s var(--ease), box-shadow 0.3s;
+}
+body.sidebar-open .sidebar { margin-left: 0; box-shadow: 4px 0 16px rgba(0, 0, 0, 0.35); }
+
+.sidebar-title {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin-bottom: 14px;
+  padding-left: 46px;   /* Platz für den Knopf */
+  color: var(--text-dim);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 14px;
+  text-align: left;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-item svg { width: 18px; height: 18px; }
+.nav-item:hover { background: rgba(255, 255, 255, 0.04); }
+.nav-item.is-active { background: rgba(255, 255, 255, 0.07); color: var(--text); }
+
+.sidebar-backdrop { display: none; }
+
+/* ---------- 3. Kalender ---------- */
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.calendar {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;   /* iPhone: kein Menü bei langem Drücken */
+}
+
+.cal-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 16px;
+  transition: padding-left 0.3s var(--ease);
+}
+/* Seitenleiste zu → Platz für den Knopf oben links lassen */
+body:not(.sidebar-open) .cal-header { padding-left: 58px; }
+
+.cal-title {
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-btn {
+  margin-left: 14px;    /* Abstand zu den Pfeilen */
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+}
+.add-btn:hover { background: var(--accent); color: #fff; filter: brightness(1.1); }
+
+/* Sichtfenster + Schiene mit 3 Wochen */
+.cal-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;   /* Gesten steuert unser JavaScript selbst */
+  cursor: grab;
+}
+.cal-viewport.is-grabbing { cursor: grabbing; }
+
+.cal-track {
+  display: flex;
+  height: 100%;
+  transform: translate3d(-100%, 0, 0);   /* mittlere Woche zeigen */
+  will-change: transform;
+}
+
+.week {
+  flex: 0 0 100%;
+  display: flex;
+  height: 100%;
+}
+
+.day {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  transition: background 0.2s;
+}
+.day.is-today { background: var(--bg-today); }
+.day.is-drop-target { background: rgba(255, 255, 255, 0.06); }
+
+.day-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 58px;
+  border-bottom: 1px solid var(--line);
+}
+.day-name {
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+}
+.day-num {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 17px;
+}
+.is-today .day-name { color: var(--text); }
+.is-today .day-num { background: var(--accent); color: #fff; font-weight: 600; }
+
+/* Fläche, in der die Einträge frei in der Höhe liegen */
+.day-entries {
+  position: relative;
+  flex: 1;
+  margin: 10px 8px;
+  container-type: inline-size;   /* Schrift der Einträge richtet sich nach der Spaltenbreite */
+}
+
+/* ---------- 4. Einträge ---------- */
+.entry {
+  /* --y = Höhe im Tag als Anteil (0 = ganz oben, 1 = ganz unten).
+     top + translateY sorgen dafür, dass der Eintrag nie unten herausragt. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--y) * 100%);
+  transform: translateY(calc(var(--y) * -100%));
+
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;    /* Inhalt ganz oben */
+  align-items: stretch;
+  gap: 4px;
+  overflow: hidden;
+  min-height: 124px;              /* 4-mal so hoch wie eine Zeile */
+  padding: 7px 9px 7px 11px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--c) 24%, var(--bg-main));
+  box-shadow: inset 3px 0 0 var(--c);    /* farbiger Streifen links */
+  color: color-mix(in srgb, var(--c) 30%, #fff);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  hyphens: auto;              /* deutsche Silbentrennung (lang="de") */
+  overflow-wrap: break-word;
+  transition: background 0.15s, opacity 0.15s;
+}
+.entry:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg-main)); }
+
+/* Name: doppelt so groß, max. 3 Zeilen */
+.entry-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  /* doppelt so groß (26px), in schmalen Spalten automatisch kleiner
+     (cqi = Prozent der Spaltenbreite, siehe .day-entries) */
+  font-size: clamp(12px, 15cqi, 26px);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+/* Typ darunter, klein und etwas blasser */
+.entry-type {
+  font-size: 12px;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Platzhalter am alten Ort, während der Eintrag gezogen wird */
+.entry.is-placeholder { opacity: 0; }   /* am alten Platz bleibt nichts sichtbar */
+
+/* Die schwebende Kopie, die dem Finger/der Maus folgt */
+.entry.is-ghost {
+  position: fixed;
+  right: auto;
+  z-index: 100;
+  margin: 0;
+  pointer-events: none;
+  scale: 1.04;
+  background: color-mix(in srgb, var(--c) 30%, var(--bg-main));
+  box-shadow: inset 3px 0 0 var(--c), 0 12px 28px rgba(0, 0, 0, 0.45);
+  transition: none;
+  animation: lift 0.15s var(--ease);
+}
+@keyframes lift {
+  from { scale: 1; box-shadow: inset 3px 0 0 var(--c); }
+}
+
+/* ---------- 5. Fenster (Dialoge) ---------- */
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.dialog[open] { animation: pop-in 0.22s var(--ease); }
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(3px);
+  animation: fade-in 0.22s ease;
+}
+@keyframes pop-in  { from { opacity: 0; transform: scale(0.96) translateY(6px); } }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* Desktop: Fenster mittig über dem rechten Bereich (ca. über Mittwoch) */
+@media (min-width: 701px) {
+  body.sidebar-open .dialog { left: var(--sidebar-w); }
+}
+
+#entry-form,
+.confirm-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dialog-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.dialog-date { margin: 4px 0 0; color: var(--text-dim); font-size: 13px; }
+.delete-btn { margin: -6px -6px 0 0; }
+.delete-btn:hover { background: rgba(176, 90, 90, 0.15); color: #d88686; }
+
+.field { display: flex; flex-direction: column; gap: 8px; }
+.field-label {
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.field input,
+.field textarea {
+  width: 100%;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-main);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;    /* iPhone zoomt bei kleinerer Schrift hinein */
+  resize: vertical;
+}
+.field input::placeholder,
+.field textarea::placeholder { color: #66666d; }
+
+/* Typ-Auswahl: drei Knöpfe nebeneinander */
+.type-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.type-option { position: relative; }
+.type-option input { position: absolute; opacity: 0; pointer-events: none; }
+.type-option span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text-dim);
+  font-size: 13.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.type-option span::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c);
+}
+.type-option input:checked + span {
+  border-color: color-mix(in srgb, var(--c) 55%, transparent);
+  background: color-mix(in srgb, var(--c) 22%, var(--bg-raised));
+  color: var(--text);
+}
+.type-option input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+.btn {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 15px;
+  transition: background 0.15s, filter 0.15s;
+}
+.btn:hover { background: rgba(255, 255, 255, 0.11); }
+.btn.primary { background: var(--accent); color: #fff; }
+.btn.danger  { background: var(--danger); color: #fff; }
+.btn.primary:hover, .btn.danger:hover { filter: brightness(1.1); }
+
+/* Kleines Bestätigungsfenster */
+.dialog.small { width: min(300px, calc(100vw - 32px)); }
+.confirm-inner p { margin: 4px 0 0; font-size: 17px; text-align: center; }
+.confirm-inner .dialog-actions { justify-content: center; }
+.confirm-inner .btn { flex: 1; }
+
+/* ---------- 6. Handy ---------- */
+@media (max-width: 700px) {
+  /* Seitenleiste schwebt über dem Kalender und ist standardmäßig zu */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: min(390px, 85vw);
+    margin-left: 0;
+    transform: translateX(-100%);
+    transition: transform 0.3s var(--ease), box-shadow 0.3s;
+  }
+  body.sidebar-open .sidebar { transform: none; box-shadow: 8px 0 30px rgba(0, 0, 0, 0.4); }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    background: rgba(0, 0, 0, 0.4);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+  }
+  body.sidebar-open .sidebar-backdrop { opacity: 1; pointer-events: auto; }
+
+  .cal-header,
+  body:not(.sidebar-open) .cal-header { gap: 0; padding: 14px 8px 14px 50px; }
+  .icon-btn { width: 34px; height: 34px; }
+  .add-btn { margin-left: 6px; }
+  .cal-title { font-size: 15px; }
+
+  .day-head { height: 52px; }
+  .day-entries { margin: 8px 4px; }
+  .entry { padding: 6px 4px 6px 8px; border-radius: 8px; font-size: 12px; min-height: 112px; }
+  .entry-type { font-size: 10.5px; }
+
+  #entry-form, .confirm-inner { padding: 20px; }
+  .type-option span { gap: 5px; font-size: 13px; }
+}
+
+/* ---------- 7. Mitschrift ---------- */
+.mitschrift {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Tisch: graue Fläche (wie beim Kalender), auf der das Blatt liegt */
+.ms-desk {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Das weiße Blatt – Größe und Lage setzt js/mitschrift.js */
+.ms-paper {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+  touch-action: none;   /* kein Scrollen/Zoomen beim Zeichnen */
+}
+.ms-paper canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ms-desk { touch-action: none; }   /* auf dem Tisch nichts scrollen oder zoomen */
+
+/* Zoom-Knöpfe links oben – mit dunklem Hintergrund, damit man sie auch über dem Blatt sieht */
+.ms-zoom {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 13px;
+  background: rgba(30, 30, 34, 0.85);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+/* Mauszeiger je nach Werkzeug */
+.ms-paper.cursor-pen { cursor: crosshair; }
+.ms-paper.cursor-eraser { cursor: none; }
+
+/* Leiste oben: schmal, dezent, Knöpfe rechts */
+.ms-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 14px 16px 8px;   /* oben wie der Knopf der Seitenleiste */
+  transition: padding-left 0.3s var(--ease);
+}
+body:not(.sidebar-open) .ms-bar { padding-left: 58px; }
+
+.bar-btn {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.bar-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+.bar-btn:disabled { opacity: 0.35; cursor: default; }
+
+.ms-title {   /* Name des offenen Blattes */
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Lineal: halbdurchsichtig, mit Skala oben und unten */
+.ruler {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: rgba(120, 120, 128, 0.2);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.12), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  touch-action: none;
+  cursor: grab;
+}
+.ruler::before,
+.ruler::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  height: 12px;
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.42) 0 1px, transparent 1px 50px) left / 100% 12px no-repeat,
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.28) 0 1px, transparent 1px 10px) left / 100% 6px no-repeat;
+}
+.ruler::before { top: 0; background-position: top left; }
+.ruler::after { bottom: 0; background-position: bottom left; }
+.ruler-angle {
+  color: rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ruler-grip svg {   /* Dreh-Symbol an beiden Enden */
+  display: block;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.38);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Kreis des normalen Radierers */
+.eraser-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  border: 1.5px solid rgba(0, 0, 0, 0.45);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+
+/* Stift-Menü: schwarzer Kreis + ausfahrbare Werkzeugreihe */
+.pen-menu {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  width: 46px;    /* = MENU_CIRCLE in mitschrift.js */
+  height: 46px;
+}
+.pen-circle {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #1c1c1e;
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  touch-action: none;
+  cursor: grab;
+}
+.pen-circle.is-idle svg { opacity: 0.6; }
+.pen-circle svg,
+.tool-btn svg { width: 22px; height: 22px; stroke-width: 1.6; }
+.pen-circle .tip,
+.tool-btn .tip { fill: var(--tip, currentColor); }   /* Spitze zeigt die Stiftfarbe */
+.tip.rubber { fill: #c49595; }                       /* Radiergummi: gedämpftes Rosa */
+
+.pen-tools {
+  position: absolute;
+  top: 0;
+  left: 54px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 46px;
+  padding: 0 4px;
+  border-radius: 23px;
+  background: rgba(28, 28, 30, 0.94);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  /* eingefahren: von rechts her abgeschnitten */
+  clip-path: inset(0 100% 0 0 round 23px);
+  transition: clip-path 0.3s var(--ease), opacity 0.2s;
+}
+.pen-menu.opens-left .pen-tools { left: auto; right: 54px; clip-path: inset(0 0 0 100% round 23px); }
+.pen-menu.is-open .pen-tools,
+.pen-menu.opens-left.is-open .pen-tools {
+  opacity: 1;
+  pointer-events: auto;
+  clip-path: inset(-24px -24px -24px -24px round 47px);   /* ganz sichtbar, inkl. Schatten */
+}
+
+.tool-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  transition: background 0.15s, color 0.15s;
+}
+.tool-btn:hover { color: #fff; }
+.tool-btn.is-active { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.tool-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* Einstellungen (Farbe, Dicke, Radierer-Art) */
+.pen-options {
+  position: absolute;
+  top: 54px;
+  left: 54px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(28, 28, 30, 0.96);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  animation: pop-in 0.18s var(--ease);
+}
+.pen-menu.options-above .pen-options { top: auto; bottom: 54px; }
+.pen-menu.opens-left .pen-options { left: auto; right: 54px; }
+
+.option-row { display: flex; align-items: center; gap: 6px; }
+
+.swatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+}
+.swatch.is-selected { box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 4px rgba(255, 255, 255, 0.85); }
+
+.size-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.size-btn span {
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.5);
+}
+.size-btn.is-selected { background: rgba(255, 255, 255, 0.14); }
+.size-btn.is-selected span { background: #fff; }
+
+.mode-btn {
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.mode-btn.is-selected { background: rgba(255, 255, 255, 0.14); color: #fff; }
+
+@media (max-width: 700px) {
+  .ms-bar,
+  body:not(.sidebar-open) .ms-bar { gap: 0; padding: 14px 6px 8px 50px; }
+  .bar-btn { padding: 0 9px; font-size: 13px; }
+}
+
+/* ---------- 8. Ordner ---------- */
+.ordner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* Ordner-Spalte: so schmal wie die Seitenleiste */
+.of-column {
+  flex: 0 0 var(--sidebar-w);
+  width: var(--sidebar-w);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background: #1f1f23;
+}
+
+.of-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 14px 10px 8px;   /* oben wie der Knopf der Seitenleiste */
+  transition: padding-left 0.3s var(--ease);
+}
+body:not(.sidebar-open) .of-bar { padding-left: 58px; }
+.of-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+}
+.of-back svg { width: 18px; height: 18px; }
+
+/* Baum: eine Zeile pro Ordner/Blatt, eingerückt je Ebene */
+.of-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px 16px;
+  touch-action: pan-y;            /* lange Listen lassen sich wischen */
+  -webkit-touch-callout: none;
+}
+
+.of-row {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px 6px calc(6px + var(--depth) * 18px);
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+  transition: background 0.15s, opacity 0.15s;
+}
+.of-row:hover { background: rgba(255, 255, 255, 0.04); }
+.of-row.is-current { background: rgba(255, 255, 255, 0.08); }   /* gewählter Ordner */
+
+.of-row svg.of-icon { flex-shrink: 0; width: 19px; height: 19px; stroke-width: 1.7; }
+.of-row.is-folder .of-icon { color: var(--accent); }
+.of-row.is-folder .of-fill { fill: color-mix(in srgb, var(--accent) 28%, transparent); }
+.of-row.is-sheet .of-icon { color: var(--text-dim); }
+
+.of-chevron {   /* Pfeil vor Ordnern (bei Blättern nur Platzhalter) */
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--text-dim);
+  transition: transform 0.2s var(--ease);
+}
+.of-row svg.of-chevron { width: 14px; height: 14px; }
+.of-row.is-open .of-chevron { transform: rotate(90deg); }
+
+.of-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.of-empty {
+  margin: 14px 10px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.of-row.is-previewed { background: color-mix(in srgb, var(--accent) 18%, transparent); }   /* Blatt in der Vorschau */
+
+/* Umsortieren: die anderen Zeilen gleiten weich zur Seite, die gezogene schwebt darüber */
+.of-tree.is-sorting .of-row { transition: transform 0.2s var(--ease), background 0.15s; }
+.of-tree.is-sorting .of-row.is-dragging {
+  position: relative;
+  z-index: 2;
+  background: var(--bg-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: none;   /* folgt Maus/Finger ohne Verzögerung */
+}
+.of-tree.is-sorting .of-row.is-dragging.is-dropping { transition: transform 0.2s var(--ease); }
+
+/* Vorschau: der Rest des Bildschirms */
+.of-preview {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.of-preview-head {   /* Kopfzeile: ein Drittel so hoch wie die Seitenleiste breit ist */
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: calc(var(--sidebar-w) / 3);
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+.of-preview-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.of-preview-head .btn { flex-shrink: 0; }
+
+.of-preview-desk {   /* graue Fläche, auf der das Blatt liegt (wie in der Mitschrift) */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.of-preview-paper {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+}
+.of-preview-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 24px;
+  color: var(--text-dim);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* Speichern-Modus ("Speichern unter"): Ziel + Knöpfe unten in der Spalte,
+   keine Vorschau, Blätter nur blass angezeigt */
+.of-save {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.of-save-target {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.of-save .btn { flex: 1; }
+.ordner.is-saving .of-row.is-sheet { opacity: 0.4; cursor: default; }
+.ordner.is-saving .of-preview > * { display: none; }
+
+/* ---------- 9. Namensfenster ---------- */
+.name-dialog { width: min(380px, calc(100vw - 32px)); }
+.name-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px;
+}
+.name-form h2 { margin: 0; font-size: 18px; font-weight: 600; }
+
+@media (max-width: 700px) {
+  /* Handy: Ordner oben, Vorschau darunter */
+  .ordner { flex-direction: column; }
+  .of-column {
+    flex: 0 0 auto;
+    width: auto;
+    max-height: 50%;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .of-bar,
+  body:not(.sidebar-open) .of-bar { padding: 14px 8px 8px 50px; }
+  .ms-title { display: none; }
+  .of-preview-head { padding: 0 12px; }
+  .ordner.is-saving .of-column { flex: 1; max-height: none; }
+  .ordner.is-saving .of-preview { display: none; }
+}

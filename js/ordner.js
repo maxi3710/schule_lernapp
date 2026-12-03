@@ -1,0 +1,450 @@
+/* =========================================================
+   Ordner-Modul
+   ---------------------------------------------------------
+   Mitschriften in Ordnern, wie im Datei-Explorer.
+     1. Ordnerbaum (aufklappen, zuklappen, "Zurück")
+     2. "Neuer Ordner"
+     3. Speichern-Modus (für "Speichern unter" in der Mitschrift)
+     4. Vorschau
+     5. Umsortieren per Ziehen
+     6. Start
+
+   Ordner und Blätter stehen in der Datenbank im Speicher
+   'eintraege' (siehe js/gemeinsam.js):
+   { id, kind: 'folder' | 'sheet', name, parentId, order }
+   ========================================================= */
+
+const Ordner = (() => {
+
+  const DOUBLE_CLICK_MS = 400;   // zwei Klicks innerhalb dieser Zeit = Doppelklick
+  const LONG_PRESS_MS = 350;     // Finger/Stift: so lange halten, bis sich eine Zeile ziehen lässt
+  const DRAG_THRESHOLD = 5;      // Maus: ab so vielen Pixeln Bewegung wird gezogen
+  const SNAP_MS = 200;           // Dauer des Einrastens nach dem Loslassen
+
+  const ICONS = {
+    chevron: '<svg class="of-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    folder: '<svg class="of-icon" viewBox="0 0 24 24"><path class="of-fill" d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/></svg>',
+    sheet: '<svg class="of-icon" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h5M10 15.5h5"/></svg>',
+  };
+
+  /* ---------- HTML-Elemente ---------- */
+  const $ = (id) => document.getElementById(id);
+  const section = document.querySelector('section[data-module="ordner"]');
+  const tree = $('of-tree');
+  const backBtn = $('of-back');
+  const previewDesk = $('of-preview-desk');
+  const previewCanvas = $('of-preview-canvas');
+  const previewCtx = previewCanvas.getContext('2d', { alpha: false });
+
+  /* ---------- Zustand ---------- */
+  let started = false;
+  let entries = [];             // alle Ordner und Blätter (nur Name und Lage, ohne Striche)
+  const expanded = new Set();   // ids der aufgeklappten Ordner
+  let currentId = null;         // gewählter Ordner (null = oberste Ebene)
+  let lastClick = { id: null, time: 0 };
+  let saveMode = null;          // während "Speichern unter": { resolve }
+  let previewId = null;         // Blatt in der Vorschau …
+  let previewSheet = null;      // … und sein Inhalt (Striche)
+  let previewFrame = 0;
+  let drag = null;              // laufendes Ziehen einer Zeile (oder null)
+  let ignoreClick = false;      // nach dem Ziehen keinen Klick auslösen
+
+
+  /* =========================================================
+     1. Ordnerbaum
+     ========================================================= */
+
+  const findEntry = (id) => entries.find((entry) => entry.id === id);
+
+  // Inhalt eines Ordners (null = oberste Ebene), in gespeicherter Reihenfolge
+  function childrenOf(parentId) {
+    return entries.filter((entry) => entry.parentId === parentId).sort((a, b) => a.order - b.order);
+  }
+
+  // Baum neu zeichnen: jeder aufgeklappte Ordner zeigt darunter seinen Inhalt (eingerückt)
+  function renderTree() {
+    const focusedId = tree.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    tree.innerHTML = '';
+    const addLevel = (parentId, depth) => {
+      for (const entry of childrenOf(parentId)) {
+        tree.append(createRow(entry, depth));
+        if (entry.kind === 'folder' && expanded.has(entry.id)) addLevel(entry.id, depth + 1);
+      }
+    };
+    addLevel(null, 0);
+    if (!entries.length) tree.innerHTML = '<p class="of-empty">Noch keine Ordner oder Blätter.</p>';
+    if (focusedId) tree.querySelector(`[data-id="${focusedId}"]`)?.focus();   // Tastatur-Fokus bleibt auf der Zeile
+    backBtn.disabled = currentId === null;
+
+    // Speichern-Modus: Knöpfe zeigen und sagen, wohin gespeichert wird
+    section.classList.toggle('is-saving', Boolean(saveMode));
+    $('of-save').hidden = !saveMode;
+    $('of-save-target').textContent = 'Speichern in: ' + (currentId ? findEntry(currentId).name : 'Oberste Ebene');
+  }
+
+  // Eine Zeile: Pfeil (nur Ordner), Symbol, Name
+  function createRow(entry, depth) {
+    const isFolder = entry.kind === 'folder';
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'of-row ' + (isFolder ? 'is-folder' : 'is-sheet');
+    row.classList.toggle('is-open', expanded.has(entry.id));
+    row.classList.toggle('is-current', entry.id === currentId);
+    row.classList.toggle('is-previewed', entry.id === previewId && !saveMode);
+    row.dataset.id = entry.id;
+    row.dataset.depth = depth;
+    row.style.setProperty('--depth', depth);
+    if (isFolder) row.setAttribute('aria-expanded', expanded.has(entry.id));
+
+    row.innerHTML = isFolder
+      ? ICONS.chevron + ICONS.folder + '<span class="of-name"></span>'
+      : '<span class="of-chevron"></span>' + ICONS.sheet + '<span class="of-name"></span>';
+    row.querySelector('.of-name').textContent = entry.name;   // textContent: sicher bei Sonderzeichen
+    return row;
+  }
+
+  function onTreeClick(event) {
+    const row = event.target.closest('.of-row');
+    if (!row || ignoreClick) return;
+    const entry = findEntry(row.dataset.id);
+
+    // Doppelklick erkennen (funktioniert genauso mit Maus und Finger)
+    const now = performance.now();
+    const isDouble = lastClick.id === entry.id && now - lastClick.time < DOUBLE_CLICK_MS;
+    lastClick = { id: entry.id, time: isDouble ? 0 : now };
+
+    // Ordner: ein Doppelklick zählt wie ein Klick – sonst ginge der Ordner gleich wieder zu
+    if (entry.kind === 'folder') {
+      if (!isDouble) toggleFolder(entry);
+    } else if (!saveMode && (isDouble || event.detail === 0)) {
+      openPreview(entry.id);   // Blatt: Doppelklick (per Tastatur reicht Enter)
+    }
+  }
+
+  // Klick auf einen Ordner: aufklappen und hineingehen – oder zuklappen und eine Ebene hinauf
+  function toggleFolder(folder) {
+    if (expanded.has(folder.id)) {
+      expanded.delete(folder.id);
+      currentId = folder.parentId;
+    } else {
+      expanded.add(folder.id);
+      currentId = folder.id;
+    }
+    renderTree();
+  }
+
+  // "Zurück": genau eine Ebene nach oben (den aktuellen Ordner zuklappen)
+  function goBack() {
+    if (currentId === null) return;
+    toggleFolder(findEntry(currentId));
+  }
+
+
+  /* =========================================================
+     2. "Neuer Ordner"
+     ========================================================= */
+
+  async function createFolder() {
+    const name = await Namensfenster.ask({ title: 'Neuer Ordner', placeholder: 'Name des Ordners', confirm: 'Anlegen' });
+    if (!name) return;
+
+    // Neue Ordner kommen hinter die vorhandenen Ordner, also vor die Blätter
+    const folder = { id: Datenbank.newId(), kind: 'folder', name, parentId: currentId, order: 0 };
+    const siblings = childrenOf(currentId);
+    const lastFolder = siblings.map((entry) => entry.kind).lastIndexOf('folder');
+    siblings.splice(lastFolder + 1, 0, folder);
+    entries.push(folder);
+    await saveOrder(siblings);
+
+    renderTree();
+    tree.querySelector(`[data-id="${folder.id}"]`).scrollIntoView({ block: 'nearest' });
+  }
+
+  // Positionen einer Geschwister-Liste durchnummerieren und speichern
+  async function saveOrder(list) {
+    list.forEach((entry, index) => (entry.order = index));
+    try {
+      await Datenbank.put(list.map((entry) => ['eintraege', entry]));
+    } catch (error) {
+      alert('Speichern hat leider nicht geklappt.\n' + error);
+    }
+  }
+
+
+  /* =========================================================
+     3. Speichern-Modus
+     ---------------------------------------------------------
+     Die Mitschrift ruft chooseFolder() auf und wartet auf die
+     Antwort: { parentId } nach "Speichern" (null = oberste Ebene)
+     oder null nach "Abbrechen".
+     ========================================================= */
+
+  function chooseFolder() {
+    return new Promise((resolve) => {
+      saveMode = { resolve };
+      showModule('ordner');   // showModule kommt aus app.js
+    });
+  }
+
+  function finishSaveMode(choice) {
+    if (!saveMode) return;
+    const { resolve } = saveMode;
+    saveMode = null;
+    resolve(choice);
+  }
+
+  // Ein anderer Bereich wird geöffnet (siehe app.js) → "Speichern unter" ist abgebrochen
+  function leave() {
+    finishSaveMode(null);
+  }
+
+
+  /* =========================================================
+     4. Vorschau
+     ---------------------------------------------------------
+     Malt das Blatt mit demselben Code wie die Mitschrift
+     (Mitschrift.paintSheet). Nur zum Ansehen.
+     ========================================================= */
+
+  async function openPreview(id) {
+    try {
+      previewSheet = await Datenbank.get('blaetter', id);
+    } catch (error) {
+      console.warn('Vorschau konnte nicht geladen werden:', error);
+      previewSheet = null;
+    }
+    previewId = previewSheet ? id : null;
+    renderTree();
+    renderPreview();
+  }
+
+  function renderPreview() {
+    const showing = Boolean(previewSheet) && !saveMode;
+    $('of-preview-head').hidden = !showing;
+    previewCanvas.hidden = !showing;
+    $('of-preview-hint').hidden = showing;
+    if (!showing) return;
+    $('of-preview-name').textContent = findEntry(previewId)?.name ?? '';
+
+    // Blatt so groß wie möglich mittig einpassen, auf ganze Gerätepixel gerundet (scharf)
+    const margin = Math.min(previewDesk.clientWidth, previewDesk.clientHeight) < 500 ? 10 : 24;
+    const availWidth = previewDesk.clientWidth - 2 * margin;
+    const availHeight = previewDesk.clientHeight - 2 * margin;
+    if (availWidth <= 0 || availHeight <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = previewSheet.width / previewSheet.height;
+    const width = Math.round(Math.min(availWidth, availHeight * ratio) * dpr) / dpr;
+    const height = Math.round((width / ratio) * dpr) / dpr;
+    const left = Math.round(((previewDesk.clientWidth - width) / 2) * dpr) / dpr;
+    const top = Math.round(((previewDesk.clientHeight - height) / 2) * dpr) / dpr;
+
+    previewCanvas.style.width = width + 'px';
+    previewCanvas.style.height = height + 'px';
+    previewCanvas.style.transform = `translate(${left}px, ${top}px)`;
+    previewCanvas.width = Math.round(width * dpr);
+    previewCanvas.height = Math.round(height * dpr);
+    const scale = previewCanvas.width / previewSheet.width;
+    previewCtx.setTransform(scale, 0, 0, scale, 0, 0);
+    Mitschrift.paintSheet(previewCtx, previewSheet);
+  }
+
+  // "In Mitschrift bearbeiten": genau dieses Blatt in der Mitschrift öffnen
+  async function editInMitschrift() {
+    if (await Mitschrift.openSheet(previewId)) showModule('mitschrift');
+  }
+
+
+  /* =========================================================
+     5. Umsortieren per Ziehen
+     ---------------------------------------------------------
+     Eine Zeile lässt sich innerhalb ihres Ordners nach oben oder
+     unten ziehen. Ein "Block" ist eine Zeile samt allem, was bei
+     einem aufgeklappten Ordner darunter angezeigt wird. Die anderen
+     Blöcke rücken weich zur Seite, beim Loslassen rastet die Zeile ein.
+     Maus: einfach ziehen. Finger/Stift: kurz gedrückt halten
+     (sonst wird ganz normal durch die Liste gewischt).
+     ========================================================= */
+
+  function onRowPointerDown(event) {
+    const row = event.target.closest('.of-row');
+    if (!row || drag || saveMode || event.button !== 0) return;
+    ignoreClick = false;
+    drag = {
+      pointerId: event.pointerId,
+      row,
+      entry: findEntry(row.dataset.id),
+      startX: event.clientX,
+      startY: event.clientY,
+      isTouch: event.pointerType !== 'mouse',
+      active: false,   // false = noch unklar, ob gezogen oder nur geklickt wird
+    };
+    if (drag.isTouch) drag.timer = setTimeout(beginDrag, LONG_PRESS_MS);
+  }
+
+  function onRowPointerMove(event) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const dy = event.clientY - drag.startY;
+    if (!drag.active) {
+      if (Math.hypot(event.clientX - drag.startX, dy) < DRAG_THRESHOLD) return;
+      if (drag.isTouch) {   // Finger bewegt sich vor dem Halten → das ist Wischen, kein Ziehen
+        clearTimeout(drag.timer);
+        drag = null;
+        return;
+      }
+      beginDrag();
+    }
+    moveDrag(dy);
+  }
+
+  function onRowPointerUp(event) {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    clearTimeout(drag.timer);
+    if (drag.active) dropDrag();
+    else drag = null;
+  }
+
+  function beginDrag() {
+    const d = drag;
+    d.active = true;
+    ignoreClick = true;
+    tree.setPointerCapture(d.pointerId);   // Bewegungen kommen auch außerhalb der Liste an
+    if (navigator.vibrate) navigator.vibrate(10);
+
+    d.blocks = siblingBlocks(d.entry.parentId);
+    d.me = d.blocks.find((block) => block.id === d.entry.id);
+    for (const row of d.me.rows) row.classList.add('is-dragging');   // ein offener Ordner nimmt seinen Inhalt mit
+    tree.classList.add('is-sorting');
+    moveDrag(0);
+  }
+
+  // Alle Einträge desselben Ordners als Blöcke, mit Lage auf dem Bildschirm
+  function siblingBlocks(parentId) {
+    const siblingIds = new Set(childrenOf(parentId).map((entry) => entry.id));
+    const blocks = [];
+    let block = null;
+    let siblingDepth = 0;
+    for (const row of tree.querySelectorAll('.of-row')) {
+      const depth = Number(row.dataset.depth);
+      if (siblingIds.has(row.dataset.id)) {
+        siblingDepth = depth;
+        block = { id: row.dataset.id, rows: [row] };
+        blocks.push(block);
+      } else if (block && depth > siblingDepth) {
+        block.rows.push(row);   // gehört zum aufgeklappten Ordner darüber
+      } else {
+        block = null;
+      }
+    }
+    for (const b of blocks) {
+      const first = b.rows[0].getBoundingClientRect();
+      const last = b.rows[b.rows.length - 1].getBoundingClientRect();
+      b.top = first.top;
+      b.height = last.bottom - first.top;
+    }
+    return blocks;
+  }
+
+  // Gezogener Block folgt dem Finger/der Maus (nur innerhalb seines Ordners),
+  // die anderen rücken an ihre künftigen Plätze
+  function moveDrag(dy) {
+    const d = drag;
+    const first = d.blocks[0];
+    const last = d.blocks[d.blocks.length - 1];
+    const offset = Math.min(Math.max(dy, first.top - d.me.top), last.top + last.height - d.me.top - d.me.height);
+    for (const row of d.me.rows) row.style.transform = `translateY(${offset}px)`;
+
+    // Neue Stelle: Nach unten überholt man einen Block, sobald die eigene Unterkante
+    // seine Mitte erreicht – nach oben, sobald die eigene Oberkante sie erreicht
+    const top = d.me.top + offset;
+    const bottom = top + d.me.height;
+    const others = d.blocks.filter((block) => block !== d.me);
+    d.target = others.filter((block) => {
+      const middle = block.top + block.height / 2;
+      return block.top < d.me.top ? middle <= top : middle < bottom;
+    }).length;
+
+    const newOrder = [...others];
+    newOrder.splice(d.target, 0, d.me);
+    let y = first.top;
+    for (const block of newOrder) {
+      block.finalTop = y;
+      if (block !== d.me) for (const row of block.rows) row.style.transform = `translateY(${y - block.top}px)`;
+      y += block.height;
+    }
+  }
+
+  // Loslassen: an den neuen Platz gleiten lassen, dann Reihenfolge speichern
+  function dropDrag() {
+    const d = drag;
+    for (const row of d.me.rows) {
+      row.classList.add('is-dropping');
+      row.style.transform = `translateY(${d.me.finalTop - d.me.top}px)`;
+    }
+    setTimeout(async () => {
+      const ordered = d.blocks.filter((block) => block !== d.me).map((block) => findEntry(block.id));
+      ordered.splice(d.target, 0, d.entry);
+      await saveOrder(ordered);
+      drag = null;
+      tree.classList.remove('is-sorting');
+      renderTree();
+    }, SNAP_MS);
+  }
+
+
+  /* =========================================================
+     6. Start
+     ========================================================= */
+
+  function start() {
+    tree.addEventListener('click', onTreeClick);
+
+    // Umsortieren
+    tree.addEventListener('pointerdown', onRowPointerDown);
+    tree.addEventListener('pointermove', onRowPointerMove);
+    tree.addEventListener('pointerup', onRowPointerUp);
+    tree.addEventListener('pointercancel', onRowPointerUp);
+    tree.addEventListener('contextmenu', (event) => event.preventDefault());   // kein Menü bei langem Drücken
+    // Während gezogen wird, darf die Liste nicht scrollen (Handy)
+    tree.addEventListener('touchmove', (event) => {
+      if (drag && drag.active) event.preventDefault();
+    }, { passive: false });
+    backBtn.addEventListener('click', goBack);
+    $('of-new-folder').addEventListener('click', createFolder);
+
+    // Speichern-Modus: beide Knöpfe führen zurück zur Mitschrift
+    $('of-save-ok').addEventListener('click', () => {
+      finishSaveMode({ parentId: currentId });
+      showModule('mitschrift');
+    });
+    $('of-save-cancel').addEventListener('click', () => {
+      finishSaveMode(null);
+      showModule('mitschrift');
+    });
+
+    // Vorschau
+    $('of-edit').addEventListener('click', editInMitschrift);
+    new ResizeObserver(() => {
+      cancelAnimationFrame(previewFrame);
+      previewFrame = requestAnimationFrame(renderPreview);   // höchstens einmal pro Bild neu malen
+    }).observe(previewDesk);
+  }
+
+  // Wird aufgerufen, sobald "Ordner" geöffnet wird: immer frisch aus der Datenbank laden
+  async function show() {
+    if (!started) {
+      started = true;
+      start();
+    }
+    try {
+      entries = await Datenbank.getAll('eintraege');
+      // Das Blatt in der Vorschau kann inzwischen in der Mitschrift geändert worden sein
+      if (previewId) previewSheet = await Datenbank.get('blaetter', previewId);
+    } catch (error) {
+      console.warn('Ordner konnten nicht geladen werden:', error);
+    }
+    renderTree();
+    renderPreview();
+  }
+
+  return { show, chooseFolder, leave };
+})();

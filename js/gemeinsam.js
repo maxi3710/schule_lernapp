@@ -1,0 +1,134 @@
+/* =========================================================
+   Gemeinsame Helfer
+   ---------------------------------------------------------
+   Dinge, die mehrere Bereiche brauchen:
+     1. Datenbank (IndexedDB) für Mitschriften und Ordner
+     2. Namensfenster ("Neues Blatt", "Neuer Ordner")
+   ========================================================= */
+
+
+/* =========================================================
+   1. Datenbank
+   ---------------------------------------------------------
+   Zwei Speicher:
+   - 'blaetter':  Inhalt eines Blattes  { id, width, height, strokes }
+   - 'eintraege': Ordner und Blätter im Ordnerbaum
+                  { id, kind: 'folder' | 'sheet', name, parentId, order }
+                  parentId = Ordner, in dem der Eintrag liegt (null = oberste Ebene)
+                  order    = Position innerhalb dieses Ordners
+   Ein Blatt hat in beiden Speichern dieselbe id. Der Ordnerbaum
+   braucht so nur die kleinen Einträge, nicht alle Striche.
+   ========================================================= */
+
+const Datenbank = (() => {
+  let opening = null;
+
+  function open() {
+    if (!opening) {
+      opening = new Promise((resolve, reject) => {
+        const request = indexedDB.open('schulapp', 2);
+        request.onupgradeneeded = (event) => upgrade(request.result, request.transaction, event.oldVersion);
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onversionchange = () => db.close();   // eine neuere App-Version (anderer Tab) nicht blockieren
+          resolve(db);
+        };
+        request.onerror = () => reject(request.error);
+      });
+    }
+    return opening;
+  }
+
+  // Aufbau bzw. Umbau der Datenbank – läuft nur einmal je neuer Version
+  function upgrade(db, transaction, oldVersion) {
+    if (oldVersion < 1) db.createObjectStore('blaetter', { keyPath: 'id' });
+    if (oldVersion < 2) {
+      const entries = db.createObjectStore('eintraege', { keyPath: 'id' });
+      // Blätter aus der Zeit vor den Ordnern übernehmen: oberste Ebene, "Blatt 1", "Blatt 2", …
+      transaction.objectStore('blaetter').getAllKeys().onsuccess = (event) => {
+        event.target.result.forEach((id, index) => {
+          entries.put({ id, kind: 'sheet', name: `Blatt ${index + 1}`, parentId: null, order: index });
+        });
+      };
+    }
+  }
+
+  // Eine Transaktion ausführen und warten, bis sie fertig ist
+  async function run(storeNames, mode, work) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(storeNames, mode);
+      const request = work(transaction);
+      transaction.oncomplete = () => resolve(request ? request.result : undefined);
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  return {
+    // Ein Objekt holen (undefined, wenn es das nicht gibt)
+    get: (store, id) => run(store, 'readonly', (t) => t.objectStore(store).get(id)),
+
+    // Alle Objekte eines Speichers holen
+    getAll: (store) => run(store, 'readonly', (t) => t.objectStore(store).getAll()),
+
+    // Mehrere Objekte auf einmal speichern, alles oder nichts:
+    // put([['blaetter', blatt], ['eintraege', eintrag]])
+    put(items) {
+      if (!items.length) return Promise.resolve();
+      const stores = [...new Set(items.map(([store]) => store))];
+      return run(stores, 'readwrite', (t) => {
+        for (const [store, value] of items) t.objectStore(store).put(value);
+      });
+    },
+
+    // Neue, eindeutige id (Zeit + Zufall)
+    newId: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+  };
+})();
+
+
+/* =========================================================
+   2. Namensfenster
+   ---------------------------------------------------------
+   Namensfenster.ask({ title, placeholder, confirm }) zeigt ein
+   Fenster mit Textfeld. Ergebnis: der eingegebene Name – oder
+   null bei "Abbrechen". Ein leerer Name ist nicht erlaubt.
+   ========================================================= */
+
+const Namensfenster = (() => {
+  const dialog = document.getElementById('name-dialog');
+  const form = document.getElementById('name-form');
+  const input = document.getElementById('name-input');
+  const cancelBtn = document.getElementById('name-cancel');
+  const EMPTY_MESSAGE = 'Bitte einen Namen eingeben.';
+
+  // Auch nur Leerzeichen gelten als leer → der Browser verhindert das Absenden
+  input.addEventListener('input', () => input.setCustomValidity(input.value.trim() ? '' : EMPTY_MESSAGE));
+
+  function ask({ title, placeholder, confirm }) {
+    document.getElementById('name-title').textContent = title;
+    document.getElementById('name-ok').textContent = confirm;
+    input.value = '';
+    input.placeholder = placeholder;
+    input.setCustomValidity(EMPTY_MESSAGE);
+
+    return new Promise((resolve) => {
+      const finish = (name) => {
+        form.onsubmit = null;
+        cancelBtn.onclick = null;
+        dialog.oncancel = null;
+        resolve(name);
+      };
+      form.onsubmit = () => finish(input.value.trim());   // das Fenster schließt sich danach von selbst
+      cancelBtn.onclick = () => {
+        dialog.close();
+        finish(null);
+      };
+      dialog.oncancel = () => finish(null);                // Esc-Taste
+      dialog.showModal();
+    });
+  }
+
+  return { ask };
+})();
