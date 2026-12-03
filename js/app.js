@@ -47,3 +47,4 @@ document.querySelectorAll('.nav-item').forEach((item) => {
 
 // Module starten
 Calendar.init();
+Diktat.init();

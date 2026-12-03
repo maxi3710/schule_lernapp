@@ -268,23 +268,25 @@ const Ordner = (() => {
   /* =========================================================
      3. Speichern-Modus
      ---------------------------------------------------------
-     Die Mitschrift ruft chooseFolder() auf und wartet auf die
-     Antwort: { parentId } nach "Speichern" (null = oberste Ebene)
-     oder null nach "Abbrechen".
+     Mitschrift oder Diktat ruft chooseFolder() auf und wartet auf
+     die Antwort: { parentId } nach "Speichern" (null = oberste Ebene)
+     oder null nach "Abbrechen". Danach geht es zurück zu returnTo.
      ========================================================= */
 
-  function chooseFolder() {
+  function chooseFolder(returnTo = 'mitschrift') {
     return new Promise((resolve) => {
-      saveMode = { resolve };
+      saveMode = { resolve, returnTo };
       showModule('ordner');   // showModule kommt aus app.js
     });
   }
 
+  // Speichern-Modus beenden und zurück, woher man kam (nur bei den Knöpfen)
   function finishSaveMode(choice) {
-    if (!saveMode) return;
-    const { resolve } = saveMode;
+    if (!saveMode) return null;
+    const { resolve, returnTo } = saveMode;
     saveMode = null;
     resolve(choice);
+    return returnTo;
   }
 
   // Ein anderer Bereich wird geöffnet (siehe app.js) → "Speichern unter" ist abgebrochen
@@ -509,14 +511,12 @@ const Ordner = (() => {
     $('of-rename').addEventListener('click', renameEntry);
     $('of-delete').addEventListener('click', deleteEntry);
 
-    // Speichern-Modus: beide Knöpfe führen zurück zur Mitschrift
+    // Speichern-Modus: beide Knöpfe führen zurück, woher man kam (Mitschrift oder Diktat)
     $('of-save-ok').addEventListener('click', () => {
-      finishSaveMode({ parentId: currentId });
-      showModule('mitschrift');
+      showModule(finishSaveMode({ parentId: currentId }) || 'mitschrift');
     });
     $('of-save-cancel').addEventListener('click', () => {
-      finishSaveMode(null);
-      showModule('mitschrift');
+      showModule(finishSaveMode(null) || 'mitschrift');
     });
 
     // Vorschau

@@ -17,6 +17,9 @@
    { tool, color, width, pressure, points: [{ x, y, p }, …], box }
    x/y sind "Blatt-Einheiten" (die kurze A4-Seite ist 1000 breit),
    p ist der Stiftdruck von 0 bis 1, box der Rahmen um den Strich.
+   Dazu kommen geschriebene Buchstaben aus js/handschrift.js:
+   { tool: 'schrift', color, polys: [[x, y, x, y, …], …], box }
+   (Umrisse; werden gefüllt und beim Radieren ganz entfernt).
    ========================================================= */
 
 const Mitschrift = (() => {
@@ -361,6 +364,10 @@ const Mitschrift = (() => {
   // Einen Strich malen. extra = vorausgesagte Punkte (nur für die Anzeige).
   // Das Canvas muss schon auf Blatt-Einheiten skaliert sein (setTransform).
   function drawStroke(ctx, stroke, extra = null) {
+    if (stroke.tool === 'schrift') {
+      drawLetter(ctx, stroke);
+      return;
+    }
     const source = extra && extra.length ? stroke.points.concat(extra) : stroke.points;
     const pts = source.map((point) => ({ x: point.x, y: point.y, r: radiusAt(stroke, point) }));
     const unitScale = ctx.getTransform().a;   // Gerätepixel pro Blatt-Einheit auf diesem Canvas
@@ -368,6 +375,18 @@ const Mitschrift = (() => {
     ctx.beginPath();
     if (pts.length === 1) addDisc(ctx, pts[0]);   // nur getippt → runder Punkt
     else addOutline(ctx, smoothSamples(pts, unitScale));
+    ctx.fill();
+  }
+
+  // Geschriebener Buchstabe (js/handschrift.js): Umrisse füllen
+  function drawLetter(ctx, letter) {
+    ctx.fillStyle = letter.color;
+    ctx.beginPath();
+    for (const poly of letter.polys) {
+      ctx.moveTo(poly[0], poly[1]);
+      for (let i = 2; i < poly.length; i += 2) ctx.lineTo(poly[i], poly[i + 1]);
+      ctx.closePath();
+    }
     ctx.fill();
   }
 
@@ -575,6 +594,7 @@ const Mitschrift = (() => {
 
   // Rahmen um einen Strich (inklusive Strichbreite)
   function strokeBox(stroke) {
+    if (stroke.tool === 'schrift') return stroke.box;   // Buchstaben bringen ihren Rahmen mit
     const pad = stroke.width * (stroke.pressure ? 0.65 : 0.5) + 1;
     let minX = Infinity;
     let minY = Infinity;
@@ -797,6 +817,7 @@ const Mitschrift = (() => {
   }
 
   function touchesStroke(stroke, center, radius) {
+    if (stroke.tool === 'schrift') return touchesLetter(stroke, center, radius);
     const reach = radius + stroke.width / 2;
     const pts = stroke.points;
     if (pts.length === 1) return Math.hypot(pts[0].x - center.x, pts[0].y - center.y) <= reach;
@@ -804,6 +825,24 @@ const Mitschrift = (() => {
       if (distanceToSegment(center, pts[i - 1], pts[i]) <= reach) return true;
     }
     return false;
+  }
+
+  // Berührt der Kreis einen geschriebenen Buchstaben? (Rand nah genug oder Mitte im Buchstaben)
+  function touchesLetter(letter, center, reach) {
+    const b = letter.box;
+    const dx = Math.max(b.minX - center.x, 0, center.x - b.maxX);
+    const dy = Math.max(b.minY - center.y, 0, center.y - b.maxY);
+    if (dx * dx + dy * dy > reach * reach) return false;   // weit weg
+    let inside = false;
+    for (const poly of letter.polys) {
+      for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+        const a = { x: poly[j], y: poly[j + 1] };
+        const c = { x: poly[i], y: poly[i + 1] };
+        if (distanceToSegment(center, a, c) <= reach) return true;
+        if ((a.y > center.y) !== (c.y > center.y) && center.x < ((c.x - a.x) * (center.y - a.y)) / (c.y - a.y) + a.x) inside = !inside;
+      }
+    }
+    return inside;
   }
 
   function distanceToSegment(p, a, b) {
@@ -821,7 +860,7 @@ const Mitschrift = (() => {
     const result = [];
     let changed = false;
     for (const stroke of sheet.strokes) {
-      const pieces = boxesOverlap(stroke.box, area) ? cutStroke(stroke, center, radius + stroke.width / 2) : null;
+      const pieces = boxesOverlap(stroke.box, area) ? cutStroke(stroke, center, radius + (stroke.width || 0) / 2) : null;
       if (!pieces) {
         result.push(stroke);
         continue;
@@ -843,6 +882,7 @@ const Mitschrift = (() => {
   // Strich an einem Kreis zerschneiden. Ergebnis: Liste der übrigen Teilstücke
   // (jeweils eine Punkteliste) – oder null, wenn der Kreis den Strich nicht berührt.
   function cutStroke(stroke, center, reach) {
+    if (stroke.tool === 'schrift') return touchesLetter(stroke, center, reach) ? [] : null;   // Buchstabe ganz weg
     const pts = stroke.points;
     const inside = (p) => (p.x - center.x) ** 2 + (p.y - center.y) ** 2 < reach * reach;
     if (pts.length === 1) return inside(pts[0]) ? [] : null;

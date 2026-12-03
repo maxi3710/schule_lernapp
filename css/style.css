@@ -2,7 +2,7 @@
    Schul-App – Design
    1. Farben & Grundlagen   2. Seitenleiste   3. Kalender
    4. Einträge              5. Fenster        6. Handy
-   7. Mitschrift, 8. Ordner, 9. Namensfenster (ganz unten, mit eigenen Handy-Regeln)
+   7. Mitschrift, 8. Ordner, 9. Namensfenster, 10. Diktat (ganz unten, mit eigenen Handy-Regeln)
    ========================================================= */
 
 /* ---------- 1. Farben & Grundlagen ---------- */
@@ -1136,4 +1136,133 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   .of-preview-head { padding: 0 12px; }
   .ordner.is-saving .of-column { flex: 1; max-height: none; }
   .ordner.is-saving .of-preview { display: none; }
+}
+
+/* ---------- 10. Diktat ---------- */
+.diktat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dk-bar {
+  padding: 14px 16px 4px;
+  transition: padding-left 0.3s var(--ease);
+}
+body:not(.sidebar-open) .dk-bar { padding-left: 58px; }
+.dk-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 36px; }
+
+.dk-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.dk-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 12px 20px 40px;
+}
+
+.dk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.dk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dk-card-head h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 16px; font-weight: 600; }
+.dk-card-head .btn { padding: 8px 14px; font-size: 14px; }
+.dk-step {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* Aufnahme-Knopf: gedämpftes Rot, während der Aufnahme pulsiert der Punkt */
+.dk-record-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.dk-record {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(196, 106, 106, 0.16);
+  color: var(--text);
+  font-size: 15px;
+  transition: background 0.15s;
+}
+.dk-record:hover { background: rgba(196, 106, 106, 0.24); }
+.dk-record-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #c46a6a;
+  transition: border-radius 0.2s;
+}
+.dk-record.is-recording { background: rgba(196, 106, 106, 0.28); }
+.dk-record.is-recording .dk-record-dot { border-radius: 3px; animation: dk-pulse 1.6s ease-in-out infinite; }   /* Quadrat = Stopp */
+@keyframes dk-pulse { 50% { opacity: 0.45; } }
+
+.dk-timer { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.dk-quality { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--text-dim); font-size: 13px; }
+.dk-quality select {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-main);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.dk-quality select:disabled { opacity: 0.5; }
+
+.dk-status { margin: 0; min-height: 1.4em; color: var(--text-dim); font-size: 14px; line-height: 1.4; }
+.dk-status:empty { display: none; }
+.dk-message { margin: 0; color: #d8a0a0; font-size: 14px; line-height: 1.4; }
+#dk-retry { align-self: flex-start; }
+
+.dk-textarea {
+  width: 100%;
+  min-height: 180px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg-main);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;    /* iPhone zoomt bei kleinerer Schrift hinein */
+  line-height: 1.55;
+  resize: vertical;
+}
+.dk-textarea::placeholder { color: #66666d; }
+.dk-textarea:focus { outline: none; border-color: rgba(115, 137, 173, 0.6); }
+.dk-textarea[readonly] { color: #c9c9ce; }
+.dk-write { align-self: flex-end; }
+
+/* Roter Punkt in der Seitenleiste, solange aufgenommen wird */
+.nav-item.is-recording::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: #c46a6a;
+  animation: dk-pulse 1.6s ease-in-out infinite;
+}
+
+@media (max-width: 700px) {
+  .dk-bar,
+  body:not(.sidebar-open) .dk-bar { padding: 14px 8px 4px 54px; }
+  .dk-page { padding: 8px 12px 32px; gap: 12px; }
+  .dk-card { padding: 16px; }
+  .dk-quality { margin-left: 0; }
+  .dk-textarea { min-height: 150px; }
 }

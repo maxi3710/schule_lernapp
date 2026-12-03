@@ -32,6 +32,10 @@
         <svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/></svg>
         Ordner
       </button>
+      <button class="nav-item" data-module="diktat">
+        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        Diktat
+      </button>
     </nav>
   </aside>
   <!-- Abdunklung hinter der Seitenleiste (nur am Handy sichtbar) -->
@@ -242,6 +246,55 @@
       </div>
     </section>
 
+    <!-- Modul: Diktat (Logik in js/diktat.js) -->
+    <section class="diktat" data-module="diktat" hidden>
+      <header class="dk-bar"><h1 class="dk-title">Diktat</h1></header>
+      <div class="dk-scroll">
+        <div class="dk-page">
+
+          <!-- 1. Aufnehmen -->
+          <div class="dk-card">
+            <div class="dk-record-row">
+              <button type="button" class="dk-record" id="dk-record">
+                <span class="dk-record-dot"></span><span id="dk-record-label">Neues Diktat aufnehmen</span>
+              </button>
+              <span class="dk-timer" id="dk-timer" hidden></span>
+              <label class="dk-quality">
+                Erkennung
+                <select id="dk-quality">
+                  <option value="genau">Genau</option>
+                  <option value="schnell">Schnell</option>
+                </select>
+              </label>
+            </div>
+            <p class="dk-status" id="dk-status"></p>
+            <p class="dk-message" id="dk-message" hidden></p>
+            <button type="button" class="btn" id="dk-retry" hidden>Erkennung erneut versuchen</button>
+          </div>
+
+          <!-- 2. Text → in Claude einfügen -->
+          <div class="dk-card">
+            <div class="dk-card-head">
+              <h2><span class="dk-step">1</span>Text</h2>
+              <button type="button" class="btn" id="dk-copy">Text für Claude kopieren</button>
+            </div>
+            <textarea class="dk-textarea" id="dk-text" placeholder="Hier erscheint der Text der Aufnahme." spellcheck="false"></textarea>
+          </div>
+
+          <!-- 3. Zusammenfassung von Claude → als Handschrift auf Mitschrift -->
+          <div class="dk-card">
+            <div class="dk-card-head">
+              <h2><span class="dk-step">2</span>Zusammenfassung</h2>
+              <button type="button" class="btn" id="dk-paste">Einfügen</button>
+            </div>
+            <textarea class="dk-textarea" id="dk-summary" placeholder="Die Zusammenfassung von Claude hier einfügen." spellcheck="false"></textarea>
+            <button type="button" class="btn primary dk-write" id="dk-write">Auf Mitschrift schreiben</button>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <!-- ===== Fenster: Eintrag hinzufügen / ansehen / bearbeiten ===== -->
@@ -361,6 +414,8 @@
   <script src="js/mitschrift.js"></script>
   <script src="js/ordner.js"></script>
   <script src="js/verknuepfung.js"></script>
+  <script src="js/handschrift.js"></script>
+  <script src="js/diktat.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
