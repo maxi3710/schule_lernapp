@@ -260,13 +260,13 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 
 /* ---------- 4. Einträge ---------- */
 .entry {
-  /* --y = Höhe im Tag als Anteil (0 = ganz oben, 1 = ganz unten).
-     top + translateY sorgen dafür, dass der Eintrag nie unten herausragt. */
+  /* Jeder Tag hat 5 gleich hohe Plätze (Zeilen), --slot = 0 … 4 (setzt js/calendar.js).
+     Auf jedem Platz liegt höchstens ein Eintrag – nichts überlappt. */
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(var(--y) * 100%);
-  transform: translateY(calc(var(--y) * -100%));
+  top: calc(var(--slot) * 100% / 5);
+  height: calc(100% / 5 - 8px);   /* 8px Abstand zum nächsten Platz */
 
   display: flex;
   flex-direction: column;
@@ -274,7 +274,6 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
   align-items: stretch;
   gap: 4px;
   overflow: hidden;
-  min-height: 124px;              /* 4-mal so hoch wie eine Zeile */
   padding: 7px 9px 7px 11px;
   border: 0;
   border-radius: 9px;
@@ -492,7 +491,7 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 
   .day-head { height: 52px; }
   .day-entries { margin: 8px 4px; }
-  .entry { padding: 6px 4px 6px 8px; border-radius: 8px; font-size: 12px; min-height: 112px; }
+  .entry { padding: 6px 4px 6px 8px; border-radius: 8px; font-size: 12px; }
   .entry-type { font-size: 10.5px; }
 
   #entry-form, .confirm-inner { padding: 20px; }

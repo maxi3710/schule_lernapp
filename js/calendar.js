@@ -26,6 +26,7 @@ const Calendar = (() => {
   const SNAP_MS = 220;         // Dauer des Einrastens nach dem Loslassen
   const LONG_PRESS_MS = 350;   // Handy: so lange halten, bis ein Eintrag verschiebbar wird
   const MOVE_THRESHOLD = 6;    // ab so vielen Pixeln Bewegung gilt es als Wischen/Ziehen
+  const SLOTS = 5;             // Plätze pro Tag (Zeilen); auf jedem Platz höchstens ein Eintrag (wie im CSS)
 
   /* ---------- HTML-Elemente ---------- */
   const $ = (id) => document.getElementById(id);
@@ -96,15 +97,53 @@ const Calendar = (() => {
      2. Speichern & Laden
      Ein Eintrag sieht so aus:
      { id, type: 'test' | 'hausaufgabe' | 'sonstiges', name, description,
-       date: '2026-10-15', y: 0 … 1 (Höhe im Tag) }
+       date: '2026-10-15', slot: 0 … 4 (Platz im Tag, 0 = ganz oben) }
      ========================================================= */
 
   function loadEntries() {
+    let list;
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+      list = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
     } catch {
       return [];   // kaputte Daten → mit leerem Kalender starten
     }
+    return giveSlots(list);
+  }
+
+  // Ältere Einträge hatten statt eines Platzes eine freie Höhe (y von 0 bis 1).
+  // Die bekommen hier einen Platz: von oben nach unten in ihrer bisherigen Reihenfolge.
+  function giveSlots(list) {
+    const byDate = new Map();
+    for (const entry of list) {
+      if (!byDate.has(entry.date)) byDate.set(entry.date, []);
+      byDate.get(entry.date).push(entry);
+    }
+    for (const dayEntries of byDate.values()) {
+      if (dayEntries.every((entry) => Number.isInteger(entry.slot))) continue;
+      dayEntries.sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+      // ponytail: mehr als 5 alte Einträge an einem Tag landen alle auf dem letzten Platz (überlappen)
+      dayEntries.forEach((entry, i) => {
+        entry.slot = Math.min(i, SLOTS - 1);
+        delete entry.y;
+      });
+    }
+    return list;
+  }
+
+  // Welche Plätze an einem Tag sind belegt? (ohne den Eintrag 'except', z. B. den gezogenen)
+  function usedSlots(dateKey, except = null) {
+    return new Set(entries.filter((e) => e.date === dateKey && e !== except).map((e) => e.slot));
+  }
+
+  // Der freie Platz, der 'wanted' (darf auch eine Kommazahl sein) am nächsten liegt – oder null, wenn der Tag voll ist
+  function nearestFreeSlot(dateKey, wanted, except = null) {
+    const used = usedSlots(dateKey, except);
+    let best = null;
+    for (let slot = 0; slot < SLOTS; slot++) {
+      if (used.has(slot)) continue;
+      if (best === null || Math.abs(slot - wanted) < Math.abs(best - wanted)) best = slot;
+    }
+    return best;
   }
 
   function saveEntries() {
@@ -162,7 +201,7 @@ const Calendar = (() => {
     el.type = 'button';
     el.className = `entry type-${entry.type}`;
     el.dataset.id = entry.id;
-    el.style.setProperty('--y', entry.y);
+    el.style.setProperty('--slot', entry.slot);
 
     // textContent statt innerHTML: sicher bei Sonderzeichen
     const name = document.createElement('span');
@@ -344,27 +383,39 @@ const Calendar = (() => {
     return g.columns.reduce((best, column) => (distance(column) < distance(best) ? column : best));
   }
 
-  // Loslassen: in die nächste Spalte gleiten lassen, dann speichern
+  // Loslassen: auf den nächsten freien Platz gleiten lassen, dann speichern.
+  // Ist der Platz unter dem Eintrag besetzt, kommt er auf den nächsten freien Platz desselben Tages.
+  // Ist der ganze Tag voll, auf den nächsten Tag (links/rechts), auf dem noch etwas frei ist.
   function dropEntry() {
     const g = gesture;
-    const target = nearestColumn(g);
+    const entry = entries.find((e) => e.id === g.entryEl.dataset.id);
+    const centerX = g.rect.left + g.dx + g.rect.width / 2;
+    const columnsByDistance = [...g.columns].sort((a, b) =>
+      Math.abs(a.area.left + a.area.width / 2 - centerX) - Math.abs(b.area.left + b.area.width / 2 - centerX));
 
-    // Höhe als Anteil 0 … 1 berechnen (gleiche Formel wie im CSS)
-    const free = target.area.height - g.rect.height;
-    const top = g.rect.top + g.dy - target.area.top;
-    const y = free > 0 ? Math.min(Math.max(top / free, 0), 1) : 0;
+    // Wunsch-Platz als Kommazahl: wo die Oberkante des Eintrags gerade ist (0 = oben, 4 = unten)
+    let target = null;
+    let slot = null;
+    for (const column of columnsByDistance) {
+      const slotHeight = column.area.height / SLOTS;
+      const wanted = (g.rect.top + g.dy - column.area.top) / slotHeight;
+      slot = nearestFreeSlot(column.day.dataset.date, Math.min(Math.max(wanted, 0), SLOTS - 1), entry);
+      if (slot !== null) {
+        target = column;
+        break;
+      }
+    }
 
     const moveX = target.area.left - g.rect.left;
-    const moveY = target.area.top + y * free - g.rect.top;
+    const moveY = target.area.top + slot * (target.area.height / SLOTS) - g.rect.top;
     g.ghost.style.transition = `transform ${SNAP_MS}ms var(--ease), scale ${SNAP_MS}ms var(--ease)`;
     g.ghost.style.transform = `translate3d(${moveX}px, ${moveY}px, 0)`;
     g.ghost.style.scale = '1';
 
     isAnimating = true;
     setTimeout(() => {
-      const entry = entries.find((e) => e.id === g.entryEl.dataset.id);
       entry.date = target.day.dataset.date;
-      entry.y = y;
+      entry.slot = slot;
       saveEntries();
       renderAll();
       g.ghost.remove();
@@ -404,21 +455,17 @@ const Calendar = (() => {
     entryDialog.showModal();
   }
 
-  // Neuen Eintrag unter die vorhandenen Einträge des Tages setzen
-  function placeBelowOthers(entry) {
-    const area = weekEls[1].querySelector(`.day[data-date="${entry.date}"] .day-entries`);
-    const areaRect = area.getBoundingClientRect();
-    const own = area.querySelector(`[data-id="${entry.id}"]`);
-
-    let lowestBottom = 0;
-    for (const el of area.children) {
-      if (el !== own) lowestBottom = Math.max(lowestBottom, el.getBoundingClientRect().bottom - areaRect.top);
+  // Platz für einen neuen Eintrag: oberster freier Platz am gewünschten Tag.
+  // Ist der Tag voll, der nächstgelegene Tag dieser Woche mit freiem Platz. null = ganze Woche voll.
+  function placeForNewEntry(dateKey) {
+    const start = DAY_NAMES.findIndex((_, i) => toKey(addDays(currentMonday, i)) === dateKey);
+    const order = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((d) => start + d).filter((i) => i >= 0 && i < DAY_NAMES.length);
+    for (const i of order) {
+      const date = toKey(addDays(currentMonday, i));
+      const slot = nearestFreeSlot(date, 0);
+      if (slot !== null) return { date, slot };
     }
-
-    const top = lowestBottom ? lowestBottom + 8 : 0;
-    const free = areaRect.height - own.offsetHeight;
-    // ponytail: ist der Tag voll, landet der Eintrag ganz unten (kann überlappen)
-    entry.y = free > 0 ? Math.min(top / free, 1) : 0;
+    return null;
   }
 
   // "Speichern" (das Fenster schließt sich danach von selbst)
@@ -439,10 +486,13 @@ const Calendar = (() => {
     if (editingEntry) {
       Object.assign(editingEntry, data);
     } else {
-      const entry = { id: makeId(), date: newEntryDate, y: 0, ...data };
-      entries.push(entry);
-      renderAll();               // erst zeichnen, damit die Größe messbar ist …
-      placeBelowOthers(entry);   // … dann passend platzieren
+      const place = placeForNewEntry(newEntryDate);
+      if (!place) {              // alle 25 Plätze der Woche belegt → Fenster offen lassen
+        event.preventDefault();
+        alert('Diese Woche ist schon voll (5 Einträge pro Tag).');
+        return;
+      }
+      entries.push({ id: makeId(), ...place, ...data });
     }
 
     saveEntries();
