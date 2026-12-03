@@ -101,6 +101,16 @@
 
       <!-- Tisch: graue Fläche, auf der das weiße Blatt liegt -->
       <div class="ms-desk" id="ms-desk">
+        <!-- Blätter-Reihe (aus dem Kalender geöffnet): zurück, "2 / 5", weiter -->
+        <div class="ms-pager" id="ms-pager" hidden>
+          <button type="button" class="icon-btn" id="ms-prev" aria-label="Voriges Blatt">
+            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <span class="ms-pager-text" id="ms-pager-text"></span>
+          <button type="button" class="icon-btn" id="ms-next" aria-label="Nächstes Blatt">
+            <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+        </div>
         <div class="ms-paper" id="ms-paper">
           <canvas id="ms-canvas"></canvas>  <!-- alle fertigen Striche -->
           <canvas id="ms-live"></canvas>    <!-- nur der Strich, der gerade entsteht -->
@@ -275,6 +285,16 @@
         <textarea id="field-description" rows="4" placeholder="z. B. Seitenzahl oder Teststoff"></textarea>
       </label>
 
+      <!-- 4. Verknüpfte Ordner und Mitschriften (Inhalt baut js/calendar.js) -->
+      <div class="field">
+        <span class="field-label">Mitschriften</span>
+        <div class="link-list" id="link-list"></div>
+        <div class="link-buttons">
+          <button type="button" class="btn" id="link-pick">Auswählen</button>
+          <button type="button" class="btn" id="link-open-all">Alle in Mitschrift öffnen</button>
+        </div>
+      </div>
+
       <div class="dialog-actions">
         <button type="button" class="btn" id="cancel-btn">Abbrechen</button>
         <button type="submit" class="btn primary">Speichern</button>
@@ -289,6 +309,21 @@
       <div class="dialog-actions">
         <button type="button" class="btn" id="confirm-no">Nein</button>
         <button type="button" class="btn danger" id="confirm-yes">Ja</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===== Fenster: Ordner und Mitschriften für einen Kalender-Eintrag auswählen (js/verknuepfung.js) ===== -->
+  <dialog class="dialog" id="link-dialog">
+    <div class="link-dialog-inner">
+      <div>
+        <h2>Mitschriften auswählen</h2>
+        <p class="dialog-date">Ein Ordner bringt alle Blätter darin mit.</p>
+      </div>
+      <div class="link-tree" id="link-tree"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="link-cancel">Abbrechen</button>
+        <button type="button" class="btn primary" id="link-ok">Fertig</button>
       </div>
     </div>
   </dialog>
@@ -325,6 +360,7 @@
   <script src="js/gemeinsam.js"></script>
   <script src="js/mitschrift.js"></script>
   <script src="js/ordner.js"></script>
+  <script src="js/verknuepfung.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

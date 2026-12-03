@@ -8,7 +8,8 @@
      4. Wochen wechseln (Pfeile + Wischen)
      5. Einträge ziehen (Drag & Drop)
      6. Fenster: hinzufügen, bearbeiten, löschen
-     7. Start (init)
+     7. Verknüpfte Mitschriften (anzeigen, auswählen, öffnen)
+     8. Start (init)
 
    Der Code ist in eine Funktion eingepackt ("Modul-Muster"):
    Alle Variablen bleiben privat, nach außen sichtbar ist nur
@@ -49,6 +50,7 @@ const Calendar = (() => {
   let ignoreClick = false;   // nach Wischen/Ziehen soll kein Fenster aufgehen
   let editingEntry = null;   // Eintrag im offenen Fenster (null = neuer Eintrag)
   let newEntryDate = null;   // Tag, auf dem ein neuer Eintrag landet
+  let dialogLinks = [];      // verknüpfte Ordner/Blätter im offenen Fenster (ids, siehe js/verknuepfung.js)
 
 
   /* =========================================================
@@ -97,7 +99,8 @@ const Calendar = (() => {
      2. Speichern & Laden
      Ein Eintrag sieht so aus:
      { id, type: 'test' | 'hausaufgabe' | 'sonstiges', name, description,
-       date: '2026-10-15', slot: 0 … 4 (Platz im Tag, 0 = ganz oben) }
+       date: '2026-10-15', slot: 0 … 4 (Platz im Tag, 0 = ganz oben),
+       links: ['id', …] (verknüpfte Ordner/Mitschriften, kann fehlen) }
      ========================================================= */
 
   function loadEntries() {
@@ -439,6 +442,8 @@ const Calendar = (() => {
     $('entry-dialog-title').textContent = 'Neuer Eintrag';
     $('entry-dialog-date').textContent = formatLongDate(newEntryDate);
     deleteBtn.hidden = true;
+    dialogLinks = [];
+    renderLinks();
     entryDialog.showModal();
   }
 
@@ -452,6 +457,8 @@ const Calendar = (() => {
     $('entry-dialog-title').textContent = 'Eintrag';
     $('entry-dialog-date').textContent = formatLongDate(editingEntry.date);
     deleteBtn.hidden = false;
+    dialogLinks = [...(editingEntry.links || [])];
+    renderLinks();
     entryDialog.showModal();
   }
 
@@ -470,33 +477,41 @@ const Calendar = (() => {
 
   // "Speichern" (das Fenster schließt sich danach von selbst)
   function onSubmit(event) {
+    if (!saveDialog()) event.preventDefault();   // etwas fehlt → Fenster offen lassen
+  }
+
+  // Inhalt des Fensters übernehmen. false = ging nicht (Name fehlt, Woche voll)
+  function saveDialog() {
     const name = nameInput.value.trim();
-    if (!name) {               // nur Leerzeichen eingegeben → Fenster offen lassen
-      event.preventDefault();
+    if (!name) {               // nur Leerzeichen eingegeben
+      nameInput.value = '';
+      nameInput.reportValidity();
       nameInput.focus();
-      return;
+      return false;
     }
 
     const data = {
       type: form.querySelector('input[name="type"]:checked').value,
       name,
       description: descInput.value.trim(),
+      links: [...dialogLinks],
     };
 
     if (editingEntry) {
       Object.assign(editingEntry, data);
     } else {
       const place = placeForNewEntry(newEntryDate);
-      if (!place) {              // alle 25 Plätze der Woche belegt → Fenster offen lassen
-        event.preventDefault();
+      if (!place) {              // alle 25 Plätze der Woche belegt
         alert('Diese Woche ist schon voll (5 Einträge pro Tag).');
-        return;
+        return false;
       }
-      entries.push({ id: makeId(), ...place, ...data });
+      editingEntry = { id: makeId(), ...place, ...data };
+      entries.push(editingEntry);
     }
 
     saveEntries();
     renderAll();
+    return true;
   }
 
   function deleteEditingEntry() {
@@ -509,7 +524,77 @@ const Calendar = (() => {
 
 
   /* =========================================================
-     7. Start
+     7. Verknüpfte Mitschriften
+     ---------------------------------------------------------
+     Im Fenster stehen die verknüpften Ordner und Blätter.
+     Antippen öffnet sie in der Mitschrift: alle Blätter der
+     Liste als Reihe (wischen/Pfeile), angefangen beim angetippten.
+     ========================================================= */
+
+  // Liste im Fenster neu aufbauen (Namen kommen aus der Datenbank)
+  async function renderLinks() {
+    const listEl = $('link-list');
+    const links = await Verknuepfung.describe(dialogLinks);
+    listEl.innerHTML = '';
+    if (!links.length) listEl.innerHTML = '<p class="link-empty">Noch nichts verknüpft.</p>';
+
+    for (const link of links) {
+      const row = document.createElement('div');
+      row.className = 'link-row';
+
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'link-open';
+      open.title = 'In Mitschrift öffnen';
+      open.innerHTML = Verknuepfung.ICONS[link.kind] + '<span class="link-name"></span><span class="link-count"></span>';
+      open.querySelector('.link-name').textContent = link.name;
+      if (link.kind === 'folder') {
+        const n = link.sheetIds.length;
+        open.querySelector('.link-count').textContent = n === 1 ? '1 Blatt' : n + ' Blätter';
+      }
+      open.addEventListener('click', () => openLinked(link.sheetIds[0]));
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'icon-btn link-remove';
+      remove.setAttribute('aria-label', 'Verknüpfung entfernen');
+      remove.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      remove.addEventListener('click', () => {
+        dialogLinks = dialogLinks.filter((id) => id !== link.id);
+        renderLinks();
+      });
+
+      row.append(open, remove);
+      listEl.append(row);
+    }
+    $('link-open-all').disabled = !links.some((link) => link.sheetIds.length);
+  }
+
+  // "Auswählen": Ordnerbaum mit Häkchen
+  async function pickLinks() {
+    const picked = await Verknuepfung.pick(dialogLinks);
+    if (!picked) return;
+    dialogLinks = picked;
+    renderLinks();
+  }
+
+  // Blätter in der Mitschrift öffnen: alle der Liste, angefangen bei startId.
+  // Vorher wird der Eintrag gespeichert, damit die Auswahl nicht verloren geht.
+  async function openLinked(startId) {
+    const ids = await Verknuepfung.sheetIds(dialogLinks);
+    if (!ids.length) {
+      alert('In den gewählten Ordnern ist noch keine Mitschrift.');
+      return;
+    }
+    if (!saveDialog()) return;
+    entryDialog.close();
+    showModule('mitschrift');   // showModule kommt aus app.js
+    await Mitschrift.openSeries(ids, Math.max(0, ids.indexOf(startId)));
+  }
+
+
+  /* =========================================================
+     8. Start
      ========================================================= */
 
   function init() {
@@ -541,6 +626,8 @@ const Calendar = (() => {
     deleteBtn.addEventListener('click', () => confirmDialog.showModal());
     $('confirm-no').addEventListener('click', () => confirmDialog.close());
     $('confirm-yes').addEventListener('click', deleteEditingEntry);
+    $('link-pick').addEventListener('click', pickLinks);
+    $('link-open-all').addEventListener('click', () => openLinked(null));
   }
 
   // Kleiner Selbsttest der Datumslogik (Fehler erscheinen in der Browser-Konsole, F12)

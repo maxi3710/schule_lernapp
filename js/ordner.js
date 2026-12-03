@@ -58,12 +58,9 @@ const Ordner = (() => {
   const findEntry = (id) => entries.find((entry) => entry.id === id);
 
   // Inhalt eines Ordners (null = oberste Ebene): immer zuerst alle Ordner, darunter
-  // alle Blätter – jede Gruppe in ihrer gespeicherten Reihenfolge
-  const KIND_RANK = { folder: 0, sheet: 1 };
+  // alle Blätter – jede Gruppe in ihrer gespeicherten Reihenfolge (siehe js/gemeinsam.js)
   function childrenOf(parentId) {
-    return entries
-      .filter((entry) => entry.parentId === parentId)
-      .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.order - b.order);
+    return Ordnerbaum.children(entries, parentId);
   }
 
   // Baum neu zeichnen: jeder aufgeklappte Ordner zeigt darunter seinen Inhalt (eingerückt)

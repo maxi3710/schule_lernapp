@@ -5,6 +5,7 @@
      1. Datenbank (IndexedDB) für Mitschriften und Ordner
      2. Namensfenster ("Neues Blatt", "Neuer Ordner", Umbenennen)
      3. Rückfrage mit Ja/Nein (z. B. "Wirklich löschen?")
+     4. Ordnerbaum-Helfer (Reihenfolge, Blätter in einem Ordner)
    ========================================================= */
 
 
@@ -178,4 +179,36 @@ const Rueckfrage = (() => {
   }
 
   return { ask };
+})();
+
+
+/* =========================================================
+   4. Ordnerbaum-Helfer
+   ---------------------------------------------------------
+   Arbeiten mit der Liste aus dem Speicher 'eintraege'.
+   Reihenfolge überall gleich: zuerst die Ordner, dann die Blätter,
+   jede Gruppe nach ihrer gespeicherten Position.
+   ========================================================= */
+
+const Ordnerbaum = (() => {
+  const KIND_RANK = { folder: 0, sheet: 1 };
+
+  // Inhalt eines Ordners (null = oberste Ebene), richtig sortiert
+  function children(entries, parentId) {
+    return entries
+      .filter((entry) => entry.parentId === parentId)
+      .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.order - b.order);
+  }
+
+  // Alle Blätter in einem Ordner – auch in Unterordnern – in Baum-Reihenfolge
+  function sheetsInside(entries, folderId) {
+    const result = [];
+    for (const child of children(entries, folderId)) {
+      if (child.kind === 'sheet') result.push(child);
+      else result.push(...sheetsInside(entries, child.id));
+    }
+    return result;
+  }
+
+  return { children, sheetsInside };
 })();

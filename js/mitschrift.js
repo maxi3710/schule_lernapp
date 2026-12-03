@@ -10,7 +10,8 @@
      6. Stift-Menü
      7. Rückgängig / Wiederherstellen
      8. Speichern (IndexedDB)
-     9. Start
+     9. Blätter-Reihe (aus dem Kalender: wischen/Pfeile)
+    10. Start
 
    Striche werden als Daten gespeichert, nicht als Bild:
    { tool, color, width, pressure, points: [{ x, y, p }, …], box }
@@ -84,6 +85,7 @@ const Mitschrift = (() => {
   const saveBtn = $('ms-save');
   const titleEl = $('ms-title');
   const orientationBtn = $('ms-orientation');
+  const pagerEl = $('ms-pager');
   const undoBtn = $('ms-undo');
   const redoBtn = $('ms-redo');
 
@@ -126,6 +128,9 @@ const Mitschrift = (() => {
   let idleIcon = '';
   let rulerGesture = null;
   let saveTimer = 0;
+  let series = null;          // Blätter-Reihe: { ids, index } – oder null
+  let seriesBusy = false;     // wird gerade zum nächsten Blatt geblättert?
+  let swipe = null;           // laufendes Wischen zum Blättern (oder null)
   let undoStack = [];         // frühere Zustände des Blattes (für "Rückgängig")
   let redoStack = [];         // rückgängig gemachte Zustände (für "Wiederherstellen")
   const rulerPointers = new Map();   // Finger/Maus auf dem Lineal: pointerId → Position
@@ -1304,7 +1309,16 @@ const Mitschrift = (() => {
 
   // Die Ordner-Seite hat Blätter gelöscht – ist eins davon hier offen, mit einem leeren Blatt weitermachen
   function sheetsDeleted(ids) {
+    if (series) {   // gelöschte Blätter aus der Reihe nehmen
+      const openId = series.ids[series.index];
+      series.ids = series.ids.filter((id) => !ids.has(id));
+      series.index = Math.max(0, series.ids.indexOf(openId));
+      if (!series.ids.length) series = null;
+      updatePager();
+    }
     if (!sheet || !ids.has(sheet.id)) return;
+    series = null;
+    updatePager();
     useSheet(newSheet(), { name: '', parentId: null });
   }
 
@@ -1407,6 +1421,7 @@ const Mitschrift = (() => {
     if (gesture) return;
     const name = await Namensfenster.ask({ title: 'Neues Blatt', placeholder: 'Name des Blattes', confirm: 'Anlegen' });
     if (!name || !(await keepChanges())) return;
+    endSeries();
     useSheet(newSheet(), { name, parentId: null });
   }
 
@@ -1427,6 +1442,7 @@ const Mitschrift = (() => {
   async function openSheet(id) {
     ensureStarted();
     await loading;                       // erst das zuletzt benutzte Blatt fertig laden
+    endSeries();                         // einzelnes Blatt aus dem Ordner → keine Reihe mehr
     if (sheet.id === id) return true;    // ist schon offen – ungespeicherte Änderungen bleiben
     if (!(await keepChanges())) return false;
     try {
@@ -1440,7 +1456,151 @@ const Mitschrift = (() => {
 
 
   /* =========================================================
-     9. Start
+     9. Blätter-Reihe
+     ---------------------------------------------------------
+     Der Kalender öffnet mehrere Blätter auf einmal (openSeries).
+     Unten erscheint "‹ 2 / 5 ›". Blättern geht mit den Pfeilen oder
+     per Wischen nach links/rechts. Gewischt wird
+       - auf dem grauen Tisch neben dem Blatt: immer,
+       - auf dem Blatt: nur, wenn dort gerade nicht gezeichnet wird
+         (kein Werkzeug gewählt, oder Finger, wenn der Stift zeichnet).
+     Vor dem Blättern wird das aktuelle Blatt gespeichert.
+     ========================================================= */
+
+  const SWIPE_START = 12;      // ab so vielen Pixeln seitlich wird gewischt
+  const SWIPE_DISTANCE = 0.2;  // so weit (Anteil der Tischbreite) muss man wischen …
+  const SWIPE_FLICK_MS = 300;  // … oder so schnell
+
+  // Mehrere Blätter als Reihe öffnen, angefangen bei ids[start]
+  async function openSeries(ids, start = 0) {
+    ensureStarted();
+    await loading;
+    if (!(await keepChanges())) return false;
+    for (let i = start; i < ids.length; i++) {
+      try {
+        if (await loadSheet(ids[i])) {
+          series = { ids: [...ids], index: i };
+          updatePager();
+          return true;
+        }
+      } catch (error) {
+        console.warn('Blatt konnte nicht geladen werden:', error);
+      }
+    }
+    alert('Die Mitschriften wurden nicht gefunden.');
+    return false;
+  }
+
+  function endSeries() {
+    series = null;
+    updatePager();
+  }
+
+  function updatePager() {
+    pagerEl.hidden = !series || series.ids.length < 2;
+    if (!series) return;
+    $('ms-pager-text').textContent = `${series.index + 1} / ${series.ids.length}`;
+    $('ms-prev').disabled = series.index === 0;
+    $('ms-next').disabled = series.index === series.ids.length - 1;
+  }
+
+  // Zum Blatt Nummer 'index' der Reihe blättern: altes Blatt gleitet hinaus, neues herein
+  async function goTo(index) {
+    if (!series || seriesBusy || gesture || index < 0 || index >= series.ids.length || index === series.index) {
+      springBack();
+      return;
+    }
+    seriesBusy = true;
+    const dir = index > series.index ? 1 : -1;   // 1 = weiter (altes Blatt geht nach links hinaus)
+    const distance = desk.clientWidth * 0.6;
+    const from = paper.style.translate || '0px 0px';
+    paper.style.translate = '';
+    const out = paper.animate(
+      [{ translate: from, opacity: 1 }, { translate: `${-dir * distance}px 0px`, opacity: 0 }],
+      { duration: 180, easing: 'ease-in', fill: 'forwards' },
+    );
+    const [, saved] = await Promise.all([out.finished, keepChanges()]);
+
+    let loaded = false;
+    if (saved) {
+      try {
+        loaded = await loadSheet(series.ids[index]);
+      } catch (error) {
+        console.warn('Blatt konnte nicht geladen werden:', error);
+      }
+    }
+    if (loaded) {
+      series.index = index;
+    } else if (saved) {
+      series.ids.splice(index, 1);   // gibt es nicht mehr → aus der Reihe nehmen
+      if (index < series.index) series.index--;
+    }
+    out.cancel();
+    paper.animate(
+      [{ translate: `${(loaded ? dir : -dir) * distance}px 0px`, opacity: 0 }, { translate: '0px 0px', opacity: 1 }],
+      { duration: 240, easing: 'cubic-bezier(0.22, 0.8, 0.3, 1)' },
+    );
+    updatePager();
+    seriesBusy = false;
+  }
+
+  // Blatt sanft zurück in die Mitte (Wischen war zu kurz)
+  function springBack() {
+    const from = paper.style.translate;
+    if (!from) return;
+    paper.style.translate = '';
+    paper.animate([{ translate: from }, { translate: '0px 0px' }], { duration: 200, easing: 'cubic-bezier(0.22, 0.8, 0.3, 1)' });
+  }
+
+  // Läuft nach dem Zeichnen-Handler: Hat der nichts angefangen, darf gewischt werden
+  function onSwipeDown(event) {
+    if (!series || series.ids.length < 2 || seriesBusy || gesture || swipe || pinch || touches.size > 1) return;
+    if (event.button !== 0 || event.target.closest('#pen-menu, .ms-zoom, #ms-pager, .ruler')) return;
+    swipe = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dx: 0, active: false, time: performance.now() };
+  }
+
+  function onSwipeMove(event) {
+    if (!swipe || event.pointerId !== swipe.pointerId) return;
+    if (gesture || pinch || touches.size > 1) {   // doch gezeichnet oder gezoomt → kein Wischen
+      cancelSwipe();
+      return;
+    }
+    const dx = event.clientX - swipe.startX;
+    const dy = event.clientY - swipe.startY;
+    if (!swipe.active) {
+      if (Math.abs(dx) < SWIPE_START) return;
+      if (Math.abs(dy) > Math.abs(dx)) {   // eher nach oben/unten → kein Blättern
+        swipe = null;
+        return;
+      }
+      swipe.active = true;
+      try { desk.setPointerCapture(event.pointerId); } catch (error) { /* Finger schon weg */ }
+    }
+    // Am ersten/letzten Blatt geht es nicht weiter → nur leicht nachgeben
+    const blocked = (dx > 0 && series.index === 0) || (dx < 0 && series.index === series.ids.length - 1);
+    swipe.dx = blocked ? dx / 4 : dx;
+    paper.style.translate = `${swipe.dx}px 0px`;
+  }
+
+  function onSwipeUp(event) {
+    if (!swipe || event.pointerId !== swipe.pointerId) return;
+    const { dx, active, time } = swipe;
+    swipe = null;
+    if (!active) return;
+    const far = Math.abs(dx) > desk.clientWidth * SWIPE_DISTANCE;
+    const flick = Math.abs(dx) > 40 && performance.now() - time < SWIPE_FLICK_MS;
+    if (far || flick) goTo(series.index + (dx < 0 ? 1 : -1));
+    else springBack();
+  }
+
+  function cancelSwipe() {
+    swipe = null;
+    springBack();
+  }
+
+
+  /* =========================================================
+    10. Start
      ========================================================= */
 
   function start() {
@@ -1506,6 +1666,16 @@ const Mitschrift = (() => {
     $('ms-new').addEventListener('click', startNewSheet);
     titleEl.addEventListener('click', renameSheet);
 
+    // Blätter-Reihe: Pfeile und Wischen (nach den Zeichnen-/Zoom-Handlern registriert)
+    $('ms-prev').addEventListener('click', () => series && goTo(series.index - 1));
+    $('ms-next').addEventListener('click', () => series && goTo(series.index + 1));
+    desk.addEventListener('pointerdown', onSwipeDown);
+    desk.addEventListener('pointermove', onSwipeMove);
+    desk.addEventListener('pointerup', onSwipeUp);
+    desk.addEventListener('pointercancel', (event) => {
+      if (swipe && event.pointerId === swipe.pointerId) cancelSwipe();
+    });
+
     // Warnen, bevor ungespeicherte Striche beim Schließen/Neuladen verloren gehen
     window.addEventListener('beforeunload', (event) => {
       if (!isDirty()) return;
@@ -1532,5 +1702,5 @@ const Mitschrift = (() => {
     fitPaper(true);
   }
 
-  return { show, openSheet, paintSheet, sheetRenamed, sheetsDeleted };
+  return { show, openSheet, openSeries, paintSheet, sheetRenamed, sheetsDeleted };
 })();

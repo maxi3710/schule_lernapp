@@ -448,6 +448,78 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 .btn.danger  { background: var(--danger); color: #fff; }
 .btn.primary:hover, .btn.danger:hover { filter: brightness(1.1); }
 
+/* Verknüpfte Mitschriften im Eintrag-Fenster */
+.link-list { display: flex; flex-direction: column; gap: 4px; }
+.link-empty { margin: 0; color: #66666d; font-size: 14px; }
+.link-row { display: flex; align-items: center; gap: 4px; }
+.link-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-main);
+  color: var(--text);
+  font-size: 15px;
+  text-align: left;
+  transition: background 0.15s;
+}
+.link-open:hover { background: rgba(255, 255, 255, 0.05); }
+.link-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-count { flex-shrink: 0; color: var(--text-dim); font-size: 13px; }
+.link-remove { width: 32px; height: 32px; }
+.link-remove svg { width: 16px; height: 16px; }
+.link-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.link-buttons .btn { padding: 8px 14px; font-size: 14px; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+
+/* Symbole für Ordner und Blätter (Verknüpfungen) */
+.lk-icon {
+  flex-shrink: 0;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-dim);
+}
+.lk-icon.is-folder { color: var(--accent); }
+.lk-fill { fill: color-mix(in srgb, var(--accent) 28%, transparent); }
+
+/* Auswahl-Fenster: Ordnerbaum mit Häkchen */
+.link-dialog-inner { display: flex; flex-direction: column; gap: 16px; padding: 22px; }
+.link-dialog-inner h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.link-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+  margin: 0 -8px;
+}
+.lk-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 6px 10px 6px calc(10px + var(--depth) * 20px);
+  border-radius: 10px;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.lk-row:hover { background: rgba(255, 255, 255, 0.05); }
+.lk-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.lk-row.is-implied { color: var(--text-dim); cursor: default; }
+.lk-row.is-implied input { opacity: 0.6; }
+.lk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-empty { margin: 0; padding: 0 8px; color: var(--text-dim); font-size: 14px; }
+
 /* Kleines Bestätigungsfenster */
 .dialog.small { width: min(300px, calc(100vw - 32px)); }
 .confirm-inner p { margin: 4px 0 0; font-size: 17px; text-align: center; }
@@ -533,6 +605,24 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
   height: 100%;
 }
 .ms-desk { touch-action: none; }   /* auf dem Tisch nichts scrollen oder zoomen */
+
+/* Blätter-Reihe: "‹ 2 / 5 ›" unten in der Mitte des Tisches */
+.ms-pager {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 14px;
+  background: rgba(28, 28, 30, 0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  transform: translateX(-50%);
+}
+.ms-pager .icon-btn { color: var(--text); }
+.ms-pager-text { min-width: 52px; color: var(--text); font-size: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* Zoom-Knöpfe links oben – mit dunklem Hintergrund, damit man sie auch über dem Blatt sieht */
 .ms-zoom {
