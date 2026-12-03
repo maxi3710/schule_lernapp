@@ -66,3 +66,7 @@ Die App ist ein Wochenkalender für Schulsachen: Tests (inkl. Teststoff) und Hau
 
 ## Vorgehen
 Erkläre kurz deinen Plan, bevor du baust. Baue zuerst nur diese Grundfunktionen und sorge dafür, dass sie sauber laufen.
+
+## Neues Ziel
+
+Aufnahme, Whisper, Zusammenfassung und Handschrift-Mitschrift kommen dazu. **Lies `PLAN.md`.** Für die neuen Teile sind Bibliotheken per CDN und GitHub Pages erlaubt. Kein Geld ausgeben, nie behaupten, dass etwas funktioniert, ohne es geprüft zu haben.
