@@ -31,13 +31,25 @@ const Diktat = (() => {
   const MAX_MS = 45 * 60 * 1000;        // nach 45 Minuten hört die Aufnahme von selbst auf
   const SEGMENT_MIN = 20;               // Abschnitte sind 20 …
   const SEGMENT_MAX = 28;               // … bis 28 Sekunden lang (Whisper schafft max. 30)
-  const SILENCE_RMS = 0.003;            // noch leiser = Stille → wird gar nicht erst erkannt
+
+  // Lautstärke (0 = Stille, 1 = Maximum), gemessen an den lauten Stellen eines Abschnitts
+  const SILENCE_LEVEL = 0.0012;         // noch leiser = Stille → wird gar nicht erst erkannt
+  const TARGET_LEVEL = 0.1;             // leisere Abschnitte werden bis hierhin verstärkt …
+  const MAX_GAIN = 30;                  // … aber höchstens 30-fach
+
+  // Wächter während der Aufnahme
+  const NO_AUDIO_MS = 2000;             // so lange keine Werte vom Mikrofon → Problem
+  const ONLY_ZEROS_MS = 3000;           // so lange nur exakt 0 (Mikrofon stumm) → Problem
 
   const STORE_KEY = 'schulapp.diktat';                 // { text, summary, date, parts }
   const QUALITY_KEY = 'schulapp.diktat.genauigkeit';   // 'genau' | 'schnell'
 
   // Sätze, die Whisper bei Stille oder Rauschen gern "erfindet"
-  const INVENTED = [/untertitel(ung)?\b.*\b(zdf|ard|amara|auftrag)/i, /amara\.org/i, /vielen dank f(ü|ue)r(s| das) zu(schauen|hören)/i];
+  const INVENTED = [/untertitel(ung)?\b.*\b(zdf|ard|amara|auftrag|funk)/i, /amara\.org/i, /vielen dank f(ü|ue)r(s| das) zu(schauen|hören)/i,
+    /^\W*(copyright\s+)?(wdr|swr|ndr|zdf|ard)\s+20\d\d\W*$/i];
+
+  // Wörter, an denen man Geräusch-Beschreibungen in Klammern erkennt, z. B. "(Applaus)"
+  const SOUNDS = /musik|applaus|lach|gelächter|husten|geräusch|stille|unverständlich|klingel|glocke|seufz|räusper|atm/i;
 
   // Anleitung, die beim Kopieren vor den Text gesetzt wird
   const PROMPT = `Fasse die folgende Mitschrift aus dem Unterricht als Lernzettel für mich zusammen.
@@ -85,7 +97,9 @@ Mitschrift:`;
   const waiting = new Map();    // Abschnitte, die noch nicht erkannt sind: id → Ton
   const failed = new Set();     // … davon fehlgeschlagen oder vom letzten Mal übrig (→ "Jetzt umwandeln")
   let nextId = parts.length;
+  let session = 0;              // Nummer der aktuellen Aufnahme – Ergebnisse älterer Aufnahmen werden verworfen
   let converted = false;        // wurde seit dem Öffnen der App etwas umgewandelt? (für "Fertig.")
+  let stats = null;             // zur letzten Aufnahme: { sound, quiet, sent, long } → Hinweis, falls kein Text kam
 
   function ensureModel() {
     const quality = qualityEl.value;
@@ -110,6 +124,12 @@ Mitschrift:`;
   }
 
   function onWorkerMessage({ data }) {
+    // Antwort zu einem Abschnitt, den es nicht mehr gibt (inzwischen neue Aufnahme) → verwerfen
+    if (data.id !== undefined && (data.session !== session || !waiting.has(data.id))) return;
+    if (data.type === 'loading') {   // Worker lädt (z. B. beim Wechsel vom Grafikchip auf den Prozessor)
+      model.state = 'loading';
+      model.percent = 0;
+    }
     if (data.type === 'progress') model.percent = data.percent;
     if (data.type === 'ready') model.state = 'ready';
     if (data.type === 'result') {
@@ -127,34 +147,44 @@ Mitschrift:`;
     render();
   }
 
+  // Erfundenes entfernen: Geräusch-Beschreibungen wie "* Geräusche *", "[Musik]", "(Applaus)"
+  // und typische Sätze, die Whisper bei Stille oder Rauschen ausgibt
   function cleanText(text) {
-    return INVENTED.some((pattern) => pattern.test(text)) ? '' : text.trim();
+    const cleaned = text
+      .replace(/\*[^*]{0,40}\*|\[[^\]]{0,40}\]/g, ' ')                                  // * … * und [ … ]
+      .replace(/\(([^)]{0,40})\)/g, (all, inside) => (SOUNDS.test(inside) ? ' ' : all))   // ( … ) nur mit Geräusch-Wort
+      .replace(/\s+/g, ' ')
+      .trim();
+    return INVENTED.some((pattern) => pattern.test(cleaned)) ? '' : cleaned;
   }
 
-  // Abschnitt sichern und an Whisper schicken (Stille wird übersprungen)
+  // Abschnitt verstärken (falls leise), sichern und an Whisper schicken (Stille wird übersprungen)
   function recognize(audio) {
-    if (rms(audio) < SILENCE_RMS) return;
+    const level = speechLevel(audio);
+    if (level < SILENCE_LEVEL) {
+      stats.quiet++;
+      return;
+    }
+    amplify(audio, Math.min(MAX_GAIN, TARGET_LEVEL / level));
     const id = nextId++;
     parts[id] = '';
     waiting.set(id, audio);
     keepAudio(id, audio);
-    if (!worker) {
-      failed.add(id);   // Spracherkennung fehlt gerade → später mit "Jetzt umwandeln"
-      return;
-    }
-    const copy = audio.slice();
-    worker.postMessage({ type: 'transcribe', id, audio: copy }, [copy.buffer]);
+    stats.sent++;
+    if (worker) send(id, audio);
+    else failed.add(id);   // Spracherkennung fehlt gerade → später mit "Jetzt umwandeln"
+  }
+
+  function send(id, audio) {
+    const copy = audio.slice();   // die Kopie wandert zum Worker, das Original bleibt für "Jetzt umwandeln"
+    worker.postMessage({ type: 'transcribe', id, session, audio: copy }, [copy.buffer]);
   }
 
   // "Jetzt umwandeln": Modell (falls nötig) neu laden und die offenen Abschnitte noch einmal schicken
   function retry() {
     if (model.state === 'error') model.quality = null;
     ensureModel();
-    for (const id of failed) {
-      const audio = waiting.get(id);
-      const copy = audio.slice();
-      worker.postMessage({ type: 'transcribe', id, audio: copy }, [copy.buffer]);
-    }
+    for (const id of failed) send(id, waiting.get(id));
     failed.clear();
     render();
   }
@@ -178,12 +208,14 @@ Mitschrift:`;
 
   // Beim Start: Abschnitte, die beim letzten Mal nicht mehr umgewandelt wurden
   async function restoreAudio() {
+    const startSession = session;
     let pieces = [];
     try {
       pieces = await Datenbank.getAll('tonstuecke');
     } catch (error) {
       console.warn('Gesicherter Ton nicht lesbar:', error);
     }
+    if (session !== startSession) return;   // inzwischen neu aufgenommen → der alte Ton ist schon gelöscht
     for (const { id, audio } of pieces) {
       const float = new Float32Array(audio.length);
       for (let i = 0; i < audio.length; i++) float[i] = audio[i] / 32768;
@@ -217,14 +249,20 @@ Mitschrift:`;
       setMessage('Das Mikrofon funktioniert nur, wenn die App über https:// geöffnet ist (z. B. GitHub Pages).');
       return;
     }
-    // Audio sofort beim Tippen starten (iPad/iPhone erlauben Ton nur direkt nach einem Tipp)
+    // iPad/iPhone erlauben Ton nur direkt nach einem Tipp → Audio jetzt sofort starten
+    // und dem System gleich sagen, dass aufgenommen wird
+    setAudioSession('play-and-record');
     const ctx = new AudioContext();
-    ctx.resume();
+    ctx.resume().catch(() => {});
+    const cancel = (text = '') => {
+      ctx.close().catch(() => {});
+      setAudioSession('auto');
+      if (text) setMessage(text);
+    };
 
     if ((saved.text.trim() || saved.summary.trim() || waiting.size) &&
         !(await Rueckfrage.ask('Neues Diktat starten?', 'Der bisherige Text und die Zusammenfassung werden ersetzt.'))) {
-      ctx.close();
-      return;
+      return cancel();
     }
 
     let stream;
@@ -233,29 +271,19 @@ Mitschrift:`;
         audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
       });
     } catch (error) {
-      ctx.close();
-      setMessage('Kein Zugriff auf das Mikrofon. Bitte in den Einstellungen des Browsers erlauben.');
-      return;
+      return cancel(microphoneError(error));
     }
 
+    let audio;
     try {
-      await ctx.audioWorklet.addModule('js/aufnahme-worklet.js');
+      audio = await connect(ctx, stream);
     } catch (error) {
       stream.getTracks().forEach((track) => track.stop());
-      ctx.close();
-      setMessage('Die Aufnahme konnte nicht gestartet werden.');
-      return;
+      return cancel('Die Aufnahme konnte nicht gestartet werden.');
     }
-    const source = ctx.createMediaStreamSource(stream);
-    const node = new AudioWorkletNode(ctx, 'aufnahme');
-    const mute = ctx.createGain();   // stumm angeschlossen, damit der Browser das Worklet sicher laufen lässt
-    mute.gain.value = 0;
-    source.connect(node);
-    node.connect(mute);
-    mute.connect(ctx.destination);
-    await ctx.resume();
 
     // Neues Diktat: alles Alte leeren
+    session++;
     parts = [];
     waiting.clear();
     failed.clear();
@@ -265,52 +293,171 @@ Mitschrift:`;
     Datenbank.clear('tonstuecke').catch(() => {});
     textEl.value = '';
     summaryEl.value = '';
-    setMessage('');
+    stats = { sound: false, quiet: 0, sent: 0, long: false };
 
+    const now = performance.now();
     rec = {
-      stream, ctx, source, node,
-      resampler: { ratio: ctx.sampleRate / SAMPLE_RATE, buffer: new Float32Array(0), pos: 0 },
+      stream,
+      audio,                 // Audio-Verbindung: { ctx, source, node, resampler }
       chunks: [],
       length: 0,
-      startTime: performance.now(),
+      startTime: now,
+      lastPacket: now,       // wann kamen zuletzt Werte vom Mikrofon …
+      lastSound: now,        // … und wann zuletzt Werte, die nicht exakt 0 sind?
+      level: 0,              // aktuelle Lautstärke (für die Anzeige)
+      warning: '',           // Hinweis, falls das Mikrofon keinen Ton liefert
+      rebuilt: false,        // wurde die Audio-Verbindung schon einmal neu aufgebaut?
       timer: setInterval(tick, 250),
       wakeLock: null,
     };
-    node.port.onmessage = (event) => addAudio(event.data);
+    listen(audio);
+    // Mikrofon vom System beendet (z. B. eine andere App braucht es) → Aufnahme sauber beenden
+    stream.getAudioTracks().forEach((track) => track.addEventListener('ended', () => {
+      if (rec && rec.stream === stream) stop('Das Mikrofon wurde vom Gerät beendet (z. B. durch eine andere App). Der Ton bis hierhin ist gesichert.');
+    }));
+    document.addEventListener('pointerdown', wakeAudio);
+    setMessage('');
     ensureModel();   // lädt parallel zur Aufnahme
     keepScreenOn();
-    render();
   }
 
-  function stop(automatic = false) {
+  // Verständlicher Hinweis, warum das Mikrofon nicht startet
+  function microphoneError(error) {
+    if (error.name === 'NotAllowedError' && window.self !== window.top) {
+      return 'In dieser Vorschau ist das Mikrofon gesperrt. Bitte die App direkt im Browser öffnen (z. B. über GitHub Pages).';
+    }
+    if (error.name === 'NotAllowedError') {
+      return 'Kein Zugriff auf das Mikrofon. Safari am iPad: in der Adressleiste auf „aA“ → Website-Einstellungen → Mikrofon → Erlauben.';
+    }
+    if (error.name === 'NotFoundError') return 'Es wurde kein Mikrofon gefunden.';
+    return 'Das Mikrofon konnte nicht gestartet werden. Vielleicht benutzt es gerade eine andere App.';
+  }
+
+  // iPad/iPhone (Safari 17+): dem System sagen, ob gerade aufgenommen wird
+  function setAudioSession(type) {
+    if (navigator.audioSession) navigator.audioSession.type = type;
+  }
+
+  // Audio-Verbindung: Mikrofon → Worklet (reicht die Werte weiter) → stumm an den Ausgang.
+  // Stumm angeschlossen, damit der Browser das Worklet sicher laufen lässt.
+  async function connect(ctx, stream) {
+    await ctx.audioWorklet.addModule('js/aufnahme-worklet.js');
+    const source = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, 'aufnahme');
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    source.connect(node);
+    node.connect(mute);
+    mute.connect(ctx.destination);
+    await resumeAudio(ctx);
+    const resampler = { ratio: ctx.sampleRate / SAMPLE_RATE, buffer: new Float32Array(0), pos: 0 };
+    return { ctx, source, node, resampler };
+  }
+
+  function listen(audio) {
+    audio.node.port.onmessage = (event) => addAudio(audio, event.data);
+  }
+
+  function disconnect(audio) {
+    audio.node.port.onmessage = null;
+    audio.source.disconnect();
+    audio.ctx.close().catch(() => {});
+  }
+
+  // Audio starten – auf dem iPad wartet resume() ohne Tipp womöglich ewig, daher höchstens 1,5 s
+  function resumeAudio(ctx) {
+    return Promise.race([ctx.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1500))]);
+  }
+
+  // Ein Tipp irgendwo weckt angehaltenen Ton wieder auf (iPad: nach Anruf, Siri, Bildschirmsperre …)
+  function wakeAudio() {
+    if (rec && rec.audio.ctx.state !== 'running') rec.audio.ctx.resume().catch(() => {});
+  }
+
+  function stop(note = '') {
     if (!rec) return;
     const r = rec;
     rec = null;
     clearInterval(r.timer);
-    r.node.port.onmessage = null;
-    r.source.disconnect();
+    document.removeEventListener('pointerdown', wakeAudio);
+    disconnect(r.audio);
     r.stream.getTracks().forEach((track) => track.stop());
-    r.ctx.close();
+    setAudioSession('auto');
     if (r.wakeLock) r.wakeLock.release().catch(() => {});
+    stats.long = performance.now() - r.startTime > NO_AUDIO_MS;
     cutSegment(r, true);   // den Rest erkennen lassen
-    if (automatic) setMessage('Die Aufnahme wurde nach 45 Minuten automatisch beendet.');
-    render();
+    setMessage(note);
   }
 
-  // Alle 0,25 s: Zeit anzeigen und nach 45 Minuten stoppen
+  // Alle 0,25 s: Zeit und Lautstärke anzeigen, Mikrofon überwachen, nach 45 Minuten stoppen
   function tick() {
     if (!rec) return;
-    if (performance.now() - rec.startTime >= MAX_MS) stop(true);
-    else renderTimer();
+    const now = performance.now();
+    if (now - rec.startTime >= MAX_MS) {
+      stop('Die Aufnahme wurde nach 45 Minuten automatisch beendet.');
+      return;
+    }
+    watchMicrophone(rec, now);
+    renderTimer();
   }
 
-  // Neue Mikrofon-Werte: auf 16 kHz umrechnen und sammeln; lang genug → Abschnitt abschneiden
-  function addAudio(input) {
-    if (!rec) return;
-    const audio = resample(rec.resampler, input);
-    rec.chunks.push(audio);
-    rec.length += audio.length;
-    if (rec.length >= SEGMENT_MAX * SAMPLE_RATE) cutSegment(rec, false);
+  // Kommt vom Mikrofon kein Ton (oder nur exakt 0)? Dann einmal die Audio-Verbindung neu
+  // aufbauen und, falls das nicht hilft, einen Hinweis zeigen. Kommt wieder Ton, verschwindet er.
+  function watchMicrophone(r, now) {
+    const noAudio = now - r.lastPacket > NO_AUDIO_MS;
+    const onlyZeros = !noAudio && now - r.lastSound > ONLY_ZEROS_MS;
+    if ((noAudio || onlyZeros) && !r.rebuilt) {
+      r.rebuilt = true;
+      rebuild(r);
+      return;
+    }
+    let warning = '';
+    if (noAudio) warning = 'Vom Mikrofon kommt gerade kein Ton. Tippe einmal irgendwo auf den Bildschirm. Hilft das nicht: Stopp und neu aufnehmen.';
+    else if (onlyZeros) warning = 'Das Mikrofon liefert nur Stille. Vielleicht benutzt es gerade eine andere App.';
+    if (warning !== r.warning) {
+      r.warning = warning;
+      render();
+    }
+  }
+
+  // Neue Audio-Verbindung zum selben Mikrofon (hilft, wenn Safari den Ton angehalten hat)
+  async function rebuild(r) {
+    r.lastPacket = r.lastSound = performance.now();   // dem neuen Versuch Zeit geben
+    const ctx = new AudioContext();
+    let audio;
+    try {
+      audio = await connect(ctx, r.stream);
+    } catch {
+      ctx.close().catch(() => {});
+      return;
+    }
+    if (rec !== r) {   // inzwischen gestoppt
+      disconnect(audio);
+      return;
+    }
+    const old = r.audio;
+    r.audio = audio;
+    listen(audio);
+    disconnect(old);
+  }
+
+  // Neue Mikrofon-Werte: Lautstärke merken, auf 16 kHz umrechnen und sammeln;
+  // lang genug → Abschnitt abschneiden
+  function addAudio(audio, input) {
+    const r = rec;
+    if (!r || r.audio !== audio) return;   // Werte einer alten Audio-Verbindung
+    const now = performance.now();
+    const level = rms(input);
+    r.lastPacket = now;
+    if (level > 0.000001) {   // nicht nur exakt 0
+      r.lastSound = now;
+      stats.sound = true;
+    }
+    r.level = Math.max(level, r.level * 0.7);   // Anzeige fällt langsam ab
+    const samples = resample(audio.resampler, input);
+    r.chunks.push(samples);
+    r.length += samples.length;
+    if (r.length >= SEGMENT_MAX * SAMPLE_RATE) cutSegment(r, false);
   }
 
   function cutSegment(r, final) {
@@ -390,6 +537,23 @@ Mitschrift:`;
     let sum = 0;
     for (let i = 0; i < audio.length; i++) sum += audio[i] * audio[i];
     return Math.sqrt(sum / Math.max(1, audio.length));
+  }
+
+  // Lautstärke der lauten Stellen: Lautstärke je 20 ms, davon der Wert, den nur 10 % übertreffen.
+  // (Der Durchschnitt wäre bei Sprache mit vielen Pausen zu niedrig.)
+  function speechLevel(audio) {
+    const frame = SAMPLE_RATE / 50;
+    const levels = [];
+    for (let i = 0; i + frame <= audio.length; i += frame) levels.push(rms(audio.subarray(i, i + frame)));
+    if (!levels.length) return rms(audio);
+    levels.sort((a, b) => a - b);
+    return levels[Math.floor(levels.length * 0.9)];
+  }
+
+  // Leise Abschnitte lauter machen (nie leiser), ohne zu übersteuern – Whisper erkennt dann mehr
+  function amplify(audio, gain) {
+    if (gain <= 1) return;
+    for (let i = 0; i < audio.length; i++) audio[i] = Math.max(-1, Math.min(1, audio[i] * gain));
   }
 
   // Bildschirm während der Aufnahme anlassen (sonst stoppt das iPad das Mikrofon)
@@ -514,6 +678,17 @@ Mitschrift:`;
 
   function renderTimer() {
     $('dk-timer').textContent = rec ? `${formatTime(performance.now() - rec.startTime)} / 45:00` : '';
+    // Lautstärke als Balken: −60 dB (sehr leise) = leer, −10 dB (laut) = voll
+    const db = 20 * Math.log10((rec ? rec.level : 0) + 1e-9);
+    $('dk-level-fill').style.width = `${Math.max(0, Math.min(100, ((db + 60) / 50) * 100))}%`;
+  }
+
+  // Aufnahme vorbei, alles umgewandelt, aber kein Text? Dann sagen, woran es lag.
+  function emptyHint() {
+    if (!stats || !stats.long || rec || waiting.size || saved.text.trim()) return '';
+    if (!stats.sound) return 'Vom Mikrofon kam kein Ton. Prüfe, ob eine andere App das Mikrofon benutzt, und versuche es noch einmal.';
+    if (!stats.sent) return 'Die Aufnahme war zu leise, es wurde nichts erkannt. Bitte näher ans Mikrofon.';
+    return 'Es wurde Ton aufgenommen, aber keine Sprache erkannt. Bitte deutlicher oder näher am Mikrofon sprechen.';
   }
 
   function render() {
@@ -524,9 +699,10 @@ Mitschrift:`;
     recordBtn.classList.toggle('is-recording', recording);
     $('dk-record-label').textContent = recording ? 'Stopp' : 'Neues Diktat aufnehmen';
     $('dk-timer').hidden = !recording;
+    $('dk-level').hidden = !recording;
     renderTimer();
     document.querySelector('.nav-item[data-module="diktat"]').classList.toggle('is-recording', recording);
-    qualityEl.disabled = recording || open > 0;
+    qualityEl.disabled = recording || busy > 0;   // bei wartenden Abschnitten umstellbar (z. B. auf "Schnell", falls "Genau" nicht lädt)
 
     // Statuszeile: Modell laden → Aufnahme → noch zu erkennen → fertig
     let status = '';
@@ -539,8 +715,9 @@ Mitschrift:`;
     else if (converted && saved.text) status = 'Fertig.';   // nur direkt nach dem Umwandeln
     if (recording) status += ' Bildschirm an und App offen lassen.';
     $('dk-status').textContent = status;
-    $('dk-message').textContent = message;
-    $('dk-message').hidden = !message;
+    const note = message || (rec && rec.warning) || emptyHint();
+    $('dk-message').textContent = note;
+    $('dk-message').hidden = !note;
     $('dk-retry').hidden = recording || (failed.size === 0 && !(model.state === 'error' && open > 0));
 
     // Text nur ersetzen, wenn man gerade nicht selbst darin schreibt
@@ -584,8 +761,12 @@ Mitschrift:`;
 
     document.addEventListener('visibilitychange', () => {
       if (!rec) return;
-      // Bildschirm-Sperre geht beim Wechsel in eine andere App verloren → zurückholen
-      if (document.visibilityState === 'visible') keepScreenOn();
+      // Zurück in der App: Bildschirm-Sperre (geht beim Wechsel verloren) zurückholen
+      // und angehaltenen Ton gleich wieder starten (sonst erst beim nächsten Tipp)
+      if (document.visibilityState === 'visible') {
+        keepScreenOn();
+        wakeAudio();
+      }
       // App wird verlassen → bisherigen Ton sofort sichern (falls der Browser die Seite beendet)
       else cutSegment(rec, true);
     });

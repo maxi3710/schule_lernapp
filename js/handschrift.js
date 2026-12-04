@@ -196,7 +196,7 @@ const Handschrift = (() => {
 
       lines.forEach((words, i) => {
         room(lineHeight);
-        y += lineHeight * (i === 0 && y === MARGIN.top ? 0.75 : 1);
+        y += lineHeight * (y === MARGIN.top ? 0.75 : 1);   // oben auf einer Seite etwas weniger Abstand
         const slope = random(-LOOSE.slope, LOOSE.slope);   // Zeile läuft leicht schräg
         let x = left + random(...LOOSE.lineStart);
 
@@ -211,7 +211,7 @@ const Handschrift = (() => {
           x += font.getAdvanceWidth(' ', size) * random(...LOOSE.space);
         }
         // Große Überschriften werden unterstrichen
-        if (isHeading && block.kind !== 'h3') {
+        if (isHeading && block.kind !== 'h3' && block.text) {   // (nicht bei leerer Überschrift)
           strokes.push(underline(lineStart, x - font.getAdvanceWidth(' ', size), y + size * 0.16, slope, ink, random));
         }
       });

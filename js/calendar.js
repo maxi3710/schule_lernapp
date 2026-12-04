@@ -541,9 +541,12 @@ const Calendar = (() => {
      ========================================================= */
 
   // Liste im Fenster neu aufbauen (Namen kommen aus der Datenbank)
+  let linksTicket = 0;   // zählt die Aufrufe mit, damit nur der neueste die Liste zeichnet
   async function renderLinks() {
+    const ticket = ++linksTicket;
     const listEl = $('link-list');
     const links = await Verknuepfung.describe(dialogLinks);
+    if (ticket !== linksTicket) return;   // inzwischen neu aufgerufen → sonst stünde alles doppelt da
     listEl.innerHTML = '';
     if (!links.length) listEl.innerHTML = '<p class="link-empty">Noch nichts verknüpft.</p>';
 
@@ -635,6 +638,16 @@ const Calendar = (() => {
     deleteBtn.addEventListener('click', deleteEditingEntry);
     $('link-pick').addEventListener('click', pickLinks);
     $('link-open-all').addEventListener('click', () => openLinked(null));
+
+    // Bleibt die App über Mitternacht offen (z. B. am Handy im Hintergrund),
+    // wandert die helle "Heute"-Spalte beim Zurückkommen auf den neuen Tag
+    let shownDay = toKey(new Date());
+    document.addEventListener('visibilitychange', () => {
+      const today = toKey(new Date());
+      if (document.hidden || today === shownDay || gesture || isAnimating) return;
+      shownDay = today;
+      renderAll();
+    });
   }
 
   // Kleiner Selbsttest der Datumslogik (Fehler erscheinen in der Browser-Konsole, F12)

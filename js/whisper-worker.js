@@ -9,12 +9,13 @@
 
    Nachrichten an den Worker:
      { type: 'load', quality: 'schnell' | 'genau' }
-     { type: 'transcribe', id, audio: Float32Array (16 kHz, mono) }
+     { type: 'transcribe', id, session, audio: Float32Array (16 kHz, mono) }
    Antworten:
-     { type: 'progress', percent }       Modell wird geladen
+     { type: 'loading' }                 Modell wird (neu) geladen
+     { type: 'progress', percent }       … so weit ist der Download
      { type: 'ready', device }           'webgpu' (Grafikchip) oder 'wasm' (Prozessor)
-     { type: 'result', id, text }
-     { type: 'error', id?, message }
+     { type: 'result', id, session, text }
+     { type: 'error', id?, session?, message }
    ========================================================= */
 
 import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
@@ -31,6 +32,11 @@ const MODELS = {
 
 let asr = null;          // die geladene Spracherkennung
 let loadedQuality = null;
+let device = null;       // womit sie rechnet: 'webgpu' oder 'wasm'
+
+// Safari und alle Browser auf iPad/iPhone (WebKit): WebGPU ist dort neu und mit Whisper
+// nicht erprobt (andere melden leeren Text) → dort zuerst der Prozessor
+const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\//.test(navigator.userAgent);
 
 const post = (message) => self.postMessage(message);
 
@@ -59,25 +65,31 @@ function progressTracker() {
   };
 }
 
-async function load(quality) {
-  if (asr && loadedQuality === quality) return;
+// Modell laden. Grafikchip (schneller) oder Prozessor (kleinere, "quantisierte" Dateien);
+// onlyCPU = nur den Prozessor versuchen
+async function load(quality, onlyCPU = false) {
+  if (asr && loadedQuality === quality && !(onlyCPU && device === 'webgpu')) return;
+  post({ type: 'loading' });
   if (asr) {
     await asr.dispose();
     asr = null;
   }
-  // Zuerst Grafikchip versuchen, sonst Prozessor (kleinere, "quantisierte" Dateien)
-  const attempts = (await hasWebGPU())
-    ? [['webgpu', { encoder_model: 'fp32', decoder_model_merged: 'q4' }], ['wasm', 'q8']]
-    : [['wasm', 'q8']];
+  const gpu = ['webgpu', { encoder_model: 'fp32', decoder_model_merged: 'q4' }];
+  const cpu = ['wasm', 'q8'];
+  let attempts;
+  if (onlyCPU || !(await hasWebGPU())) attempts = [cpu];
+  else attempts = WEBKIT ? [cpu, gpu] : [gpu, cpu];
+
   let lastError = null;
-  for (const [device, dtype] of attempts) {
+  for (const [tryDevice, dtype] of attempts) {
     try {
       asr = await pipeline('automatic-speech-recognition', MODELS[quality], {
-        device,
+        device: tryDevice,
         dtype,
         progress_callback: progressTracker(),
       });
       loadedQuality = quality;
+      device = tryDevice;
       post({ type: 'ready', device });
       return;
     } catch (error) {
@@ -85,6 +97,18 @@ async function load(quality) {
     }
   }
   throw lastError;
+}
+
+async function transcribe(audio) {
+  const output = await asr(audio, { language: 'german', task: 'transcribe' });
+  return output.text.trim();
+}
+
+// Mittlere Lautstärke – deutlich hörbar? (Abschnitte kommen schon verstärkt an)
+function audible(audio) {
+  let sum = 0;
+  for (let i = 0; i < audio.length; i++) sum += audio[i] * audio[i];
+  return Math.sqrt(sum / Math.max(1, audio.length)) > 0.01;
 }
 
 // Nachrichten streng der Reihe nach abarbeiten (nie zwei Erkennungen gleichzeitig –
@@ -100,10 +124,23 @@ async function handle(data) {
     if (data.type === 'load') await load(data.quality);
     if (data.type === 'transcribe') {
       if (!asr) throw new Error('Spracherkennung ist nicht geladen.');
-      const output = await asr(data.audio, { language: 'german', task: 'transcribe' });
-      post({ type: 'result', id: data.id, text: output.text.trim() });
+      let text = await transcribe(data.audio);
+      // Grafikchip liefert keinen Text, obwohl deutlich etwas zu hören ist?
+      // → auf den Prozessor wechseln und den Abschnitt noch einmal erkennen
+      if (!text && device === 'webgpu' && audible(data.audio)) {
+        try {
+          await load(loadedQuality, true);
+        } catch {
+          await load(loadedQuality);   // Prozessor geht nicht → zurück zum Grafikchip
+        }
+        text = await transcribe(data.audio);
+      }
+      post({ type: 'result', id: data.id, session: data.session, text });
     }
   } catch (error) {
-    post({ type: 'error', id: data.id, message: String(error?.message ?? error) });
+    const message = String(error?.message ?? error);
+    post({ type: 'error', id: data.id, session: data.session, message });
+    // Kein Modell mehr geladen (z. B. Wechsel ging schief) → die App lädt es beim nächsten Versuch neu
+    if (data.id !== undefined && !asr) post({ type: 'error', message });
   }
 }
