@@ -2,7 +2,7 @@
    Schul-App – Design
    1. Farben & Grundlagen   2. Seitenleiste   3. Kalender
    4. Einträge              5. Fenster        6. Handy
-   7. Mitschrift, 8. Ordner, 9. Namensfenster (ganz unten, mit eigenen Handy-Regeln)
+   7. Mitschrift, 8. Ordner, 9. Namensfenster, 10. Diktat (ganz unten, mit eigenen Handy-Regeln)
    ========================================================= */
 
 /* ---------- 1. Farben & Grundlagen ---------- */
@@ -85,6 +85,7 @@ button svg {
   transition: background 0.15s, color 0.15s;
 }
 .icon-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+.icon-btn:disabled { opacity: 0.3; background: transparent; cursor: default; }   /* z. B. nichts zum Rückgängigmachen */
 
 /* ---------- 2. Seitenleiste ---------- */
 .sidebar-toggle {
@@ -249,7 +250,7 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 .is-today .day-name { color: var(--text); }
 .is-today .day-num { background: var(--accent); color: #fff; font-weight: 600; }
 
-/* Fläche, in der die Einträge frei in der Höhe liegen */
+/* Fläche mit den 5 Plätzen für die Einträge eines Tages */
 .day-entries {
   position: relative;
   flex: 1;
@@ -259,21 +260,18 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 
 /* ---------- 4. Einträge ---------- */
 .entry {
-  /* --y = Höhe im Tag als Anteil (0 = ganz oben, 1 = ganz unten).
-     top + translateY sorgen dafür, dass der Eintrag nie unten herausragt. */
+  /* Jeder Tag hat 5 gleich hohe Plätze (Zeilen), --slot = 0 … 4 (setzt js/calendar.js).
+     Auf jedem Platz liegt höchstens ein Eintrag – nichts überlappt. */
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(var(--y) * 100%);
-  transform: translateY(calc(var(--y) * -100%));
+  top: calc(var(--slot) * 100% / 5);
+  height: calc(100% / 5 - 8px);   /* 8px Abstand zum nächsten Platz */
 
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;    /* Inhalt ganz oben */
-  align-items: stretch;
   gap: 4px;
   overflow: hidden;
-  min-height: 124px;              /* 4-mal so hoch wie eine Zeile */
   padding: 7px 9px 7px 11px;
   border: 0;
   border-radius: 9px;
@@ -448,9 +446,82 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 .btn.danger  { background: var(--danger); color: #fff; }
 .btn.primary:hover, .btn.danger:hover { filter: brightness(1.1); }
 
+/* Verknüpfte Mitschriften im Eintrag-Fenster */
+.link-list { display: flex; flex-direction: column; gap: 4px; }
+.link-empty { margin: 0; color: #66666d; font-size: 14px; }
+.link-row { display: flex; align-items: center; gap: 4px; }
+.link-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-main);
+  color: var(--text);
+  font-size: 15px;
+  text-align: left;
+  transition: background 0.15s;
+}
+.link-open:hover { background: rgba(255, 255, 255, 0.05); }
+.link-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-count { flex-shrink: 0; color: var(--text-dim); font-size: 13px; }
+.link-remove { width: 32px; height: 32px; }
+.link-remove svg { width: 16px; height: 16px; }
+.link-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.link-buttons .btn { padding: 8px 14px; font-size: 14px; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+
+/* Symbole für Ordner und Blätter (Verknüpfungen) */
+.lk-icon {
+  flex-shrink: 0;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-dim);
+}
+.lk-icon.is-folder { color: var(--accent); }
+.lk-fill { fill: color-mix(in srgb, var(--accent) 28%, transparent); }
+
+/* Auswahl-Fenster: Ordnerbaum mit Häkchen */
+.link-dialog-inner { display: flex; flex-direction: column; gap: 16px; padding: 22px; }
+.link-dialog-inner h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.link-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(50vh, 420px);
+  overflow-y: auto;
+  margin: 0 -8px;
+}
+.lk-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 6px 10px 6px calc(10px + var(--depth) * 20px);
+  border-radius: 10px;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.lk-row:hover { background: rgba(255, 255, 255, 0.05); }
+.lk-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.lk-row.is-implied { color: var(--text-dim); cursor: default; }
+.lk-row.is-implied input { opacity: 0.6; }
+.lk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lk-empty { margin: 0; padding: 0 8px; color: var(--text-dim); font-size: 14px; }
+
 /* Kleines Bestätigungsfenster */
 .dialog.small { width: min(300px, calc(100vw - 32px)); }
 .confirm-inner p { margin: 4px 0 0; font-size: 17px; text-align: center; }
+.confirm-inner p.ask-detail { margin: -8px 0 0; color: var(--text-dim); font-size: 14px; }   /* Zusatzzeile der Rückfrage */
 .confirm-inner .dialog-actions { justify-content: center; }
 .confirm-inner .btn { flex: 1; }
 
@@ -490,7 +561,7 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
 
   .day-head { height: 52px; }
   .day-entries { margin: 8px 4px; }
-  .entry { padding: 6px 4px 6px 8px; border-radius: 8px; font-size: 12px; min-height: 112px; }
+  .entry { padding: 6px 4px 6px 8px; border-radius: 8px; font-size: 12px; }
   .entry-type { font-size: 10.5px; }
 
   #entry-form, .confirm-inner { padding: 20px; }
@@ -511,6 +582,7 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  touch-action: none;   /* auf dem Tisch nichts scrollen oder zoomen */
 }
 
 /* Das weiße Blatt – Größe und Lage setzt js/mitschrift.js */
@@ -531,7 +603,24 @@ body:not(.sidebar-open) .cal-header { padding-left: 58px; }
   width: 100%;
   height: 100%;
 }
-.ms-desk { touch-action: none; }   /* auf dem Tisch nichts scrollen oder zoomen */
+
+/* Blätter-Reihe: "‹ 2 / 5 ›" unten in der Mitte des Tisches */
+.ms-pager {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 14px;
+  background: rgba(28, 28, 30, 0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  transform: translateX(-50%);
+}
+.ms-pager .icon-btn { color: var(--text); }
+.ms-pager-text { min-width: 52px; color: var(--text); font-size: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* Zoom-Knöpfe links oben – mit dunklem Hintergrund, damit man sie auch über dem Blatt sieht */
 .ms-zoom {
@@ -576,16 +665,26 @@ body:not(.sidebar-open) .ms-bar { padding-left: 58px; }
 .bar-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 .bar-btn:disabled { opacity: 0.35; cursor: default; }
 
-.ms-title {   /* Name des offenen Blattes */
-  flex: 1;
+.ms-title {   /* Name des offenen Blattes – antippen zum Umbenennen */
+  flex: 0 1 auto;
   min-width: 0;
-  padding: 0 6px;
+  height: 32px;
+  margin-right: auto;   /* schiebt die Knöpfe nach rechts */
+  padding: 0 8px;
   overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-dim);
+  font: inherit;
   font-size: 14px;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
+.ms-title:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 
 /* Lineal: halbdurchsichtig, mit Skala oben und unten */
 .ruler {
@@ -671,9 +770,29 @@ body:not(.sidebar-open) .ms-bar { padding-left: 58px; }
 .pen-circle.is-idle svg { opacity: 0.6; }
 .pen-circle svg,
 .tool-btn svg { width: 22px; height: 22px; stroke-width: 1.6; }
-.pen-circle .tip,
-.tool-btn .tip { fill: var(--tip, currentColor); }   /* Spitze zeigt die Stiftfarbe */
-.tip.rubber { fill: #c49595; }                       /* Radiergummi: gedämpftes Rosa */
+
+/* Farbige Werkzeug-Symbole (Stifte, Radierer, Lineal) – gedämpfte Farben */
+.tool-btn .tool-icon,
+.pen-circle .tool-icon { width: 22px; height: 30px; stroke: none; }
+.tool-btn .ruler-icon,
+.pen-circle .ruler-icon { width: 26px; height: 26px; }
+.tool-icon .tip { fill: var(--tip, #6e6e73); }       /* zeigt die gewählte Stiftfarbe */
+.tool-icon .wood { fill: #dcc39a; }                  /* helles Holz */
+.tool-icon .pencil { fill: #c8a24c; }                /* Bleistift: gedämpftes Gelb */
+.tool-icon .edge { fill: none; stroke: rgba(0, 0, 0, 0.2); stroke-width: 0.8; }
+.tool-icon .metal { fill: #8e8e93; }
+.tool-icon .cone { fill: #b9b9be; }
+.tool-icon .barrel { fill: #e4e4e8; }
+.tool-icon .clip { fill: #9a9aa0; }
+.tool-icon .shine { fill: rgba(255, 255, 255, 0.22); }
+.tool-icon .rubber { fill: #d39c9c; }                /* Radiergummi: gedämpftes Rosa */
+.tool-icon .sleeve { fill: #7f93ad; }                /* Hülle: gedämpftes Blau */
+.tool-icon .ruler-body { fill: #d2c4a0; }
+.tool-icon .ticks { fill: none; stroke: #6e6450; stroke-width: 1; }
+
+/* Gewähltes Werkzeug hebt sich ein Stück an (wie in Apple Notizen) */
+.tool-btn .tool-icon { transition: transform 0.2s var(--ease); }
+.tool-btn.is-active .tool-icon { transform: translateY(-3px); }
 
 .pen-tools {
   position: absolute;
@@ -786,6 +905,7 @@ body:not(.sidebar-open) .ms-bar { padding-left: 58px; }
   .ms-bar,
   body:not(.sidebar-open) .ms-bar { gap: 0; padding: 14px 6px 8px 50px; }
   .bar-btn { padding: 0 9px; font-size: 13px; }
+  .ms-title { display: none; }
 }
 
 /* ---------- 8. Ordner ---------- */
@@ -852,7 +972,8 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   transition: background 0.15s, opacity 0.15s;
 }
 .of-row:hover { background: rgba(255, 255, 255, 0.04); }
-.of-row.is-current { background: rgba(255, 255, 255, 0.08); }   /* gewählter Ordner */
+.of-row.is-current,
+.of-row.is-selected { background: rgba(255, 255, 255, 0.08); }   /* gewählter Ordner / angetipptes Blatt */
 
 .of-row svg.of-icon { flex-shrink: 0; width: 19px; height: 19px; stroke-width: 1.7; }
 .of-row.is-folder .of-icon { color: var(--accent); }
@@ -866,7 +987,6 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   color: var(--text-dim);
   transition: transform 0.2s var(--ease);
 }
-.of-row svg.of-chevron { width: 14px; height: 14px; }
 .of-row.is-open .of-chevron { transform: rotate(90deg); }
 
 .of-name {
@@ -948,6 +1068,25 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   text-align: center;
 }
 
+/* Leiste unten: gewählten Ordner umbenennen / löschen */
+.of-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 8px 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.of-actions-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.of-actions .delete-btn { margin: 0; }
+
 /* Speichern-Modus ("Speichern unter"): Ziel + Knöpfe unten in der Spalte,
    keine Vorschau, Blätter nur blass angezeigt */
 .of-save {
@@ -991,8 +1130,136 @@ body:not(.sidebar-open) .of-bar { padding-left: 58px; }
   }
   .of-bar,
   body:not(.sidebar-open) .of-bar { padding: 14px 8px 8px 50px; }
-  .ms-title { display: none; }
   .of-preview-head { padding: 0 12px; }
   .ordner.is-saving .of-column { flex: 1; max-height: none; }
   .ordner.is-saving .of-preview { display: none; }
+}
+
+/* ---------- 10. Diktat ---------- */
+.diktat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dk-bar {
+  padding: 14px 16px 4px;
+  transition: padding-left 0.3s var(--ease);
+}
+body:not(.sidebar-open) .dk-bar { padding-left: 58px; }
+.dk-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 36px; }
+
+.dk-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.dk-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 12px 20px 40px;
+}
+
+.dk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.dk-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dk-card-head h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 16px; font-weight: 600; }
+.dk-card-head .btn { padding: 8px 14px; font-size: 14px; }
+.dk-step {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* Aufnahme-Knopf: gedämpftes Rot, während der Aufnahme pulsiert der Punkt */
+.dk-record-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.dk-record {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(196, 106, 106, 0.16);
+  color: var(--text);
+  font-size: 15px;
+  transition: background 0.15s;
+}
+.dk-record:hover { background: rgba(196, 106, 106, 0.24); }
+.dk-record-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #c46a6a;
+  transition: border-radius 0.2s;
+}
+.dk-record.is-recording { background: rgba(196, 106, 106, 0.28); }
+.dk-record.is-recording .dk-record-dot { border-radius: 3px; animation: dk-pulse 1.6s ease-in-out infinite; }   /* Quadrat = Stopp */
+@keyframes dk-pulse { 50% { opacity: 0.45; } }
+
+.dk-timer { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.dk-quality { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--text-dim); font-size: 13px; }
+.dk-quality select {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-main);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.dk-quality select:disabled { opacity: 0.5; }
+
+.dk-status { margin: 0; min-height: 1.4em; color: var(--text-dim); font-size: 14px; line-height: 1.4; }
+.dk-status:empty { display: none; }
+.dk-message { margin: 0; color: #d8a0a0; font-size: 14px; line-height: 1.4; }
+#dk-retry { align-self: flex-start; }
+
+.dk-textarea {
+  width: 100%;
+  min-height: 180px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg-main);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;    /* iPhone zoomt bei kleinerer Schrift hinein */
+  line-height: 1.55;
+  resize: vertical;
+}
+.dk-textarea::placeholder { color: #66666d; }
+.dk-textarea:focus { outline: none; border-color: rgba(115, 137, 173, 0.6); }
+.dk-textarea[readonly] { color: #c9c9ce; }
+.dk-write { align-self: flex-end; }
+
+/* Roter Punkt in der Seitenleiste, solange aufgenommen wird */
+.nav-item.is-recording::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: #c46a6a;
+  animation: dk-pulse 1.6s ease-in-out infinite;
+}
+
+@media (max-width: 700px) {
+  .dk-bar,
+  body:not(.sidebar-open) .dk-bar { padding: 14px 8px 4px 54px; }
+  .dk-page { padding: 8px 12px 32px; gap: 12px; }
+  .dk-card { padding: 16px; }
+  .dk-quality { margin-left: 0; }
+  .dk-textarea { min-height: 150px; }
 }

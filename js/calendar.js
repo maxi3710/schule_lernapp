@@ -8,7 +8,8 @@
      4. Wochen wechseln (Pfeile + Wischen)
      5. Einträge ziehen (Drag & Drop)
      6. Fenster: hinzufügen, bearbeiten, löschen
-     7. Start (init)
+     7. Verknüpfte Mitschriften (anzeigen, auswählen, öffnen)
+     8. Start (init)
 
    Der Code ist in eine Funktion eingepackt ("Modul-Muster"):
    Alle Variablen bleiben privat, nach außen sichtbar ist nur
@@ -26,6 +27,7 @@ const Calendar = (() => {
   const SNAP_MS = 220;         // Dauer des Einrastens nach dem Loslassen
   const LONG_PRESS_MS = 350;   // Handy: so lange halten, bis ein Eintrag verschiebbar wird
   const MOVE_THRESHOLD = 6;    // ab so vielen Pixeln Bewegung gilt es als Wischen/Ziehen
+  const SLOTS = 5;             // Plätze pro Tag (Zeilen); auf jedem Platz höchstens ein Eintrag (wie im CSS)
 
   /* ---------- HTML-Elemente ---------- */
   const $ = (id) => document.getElementById(id);
@@ -34,7 +36,6 @@ const Calendar = (() => {
   const weekEls = track.querySelectorAll('.week');   // [vorige, aktuelle, nächste] Woche
   const titleEl = $('cal-title');
   const entryDialog = $('entry-dialog');
-  const confirmDialog = $('confirm-dialog');
   const form = $('entry-form');
   const nameInput = $('field-name');
   const descInput = $('field-description');
@@ -48,6 +49,7 @@ const Calendar = (() => {
   let ignoreClick = false;   // nach Wischen/Ziehen soll kein Fenster aufgehen
   let editingEntry = null;   // Eintrag im offenen Fenster (null = neuer Eintrag)
   let newEntryDate = null;   // Tag, auf dem ein neuer Eintrag landet
+  let dialogLinks = [];      // verknüpfte Ordner/Blätter im offenen Fenster (ids, siehe js/verknuepfung.js)
 
 
   /* =========================================================
@@ -96,23 +98,58 @@ const Calendar = (() => {
      2. Speichern & Laden
      Ein Eintrag sieht so aus:
      { id, type: 'test' | 'hausaufgabe' | 'sonstiges', name, description,
-       date: '2026-10-15', y: 0 … 1 (Höhe im Tag) }
+       date: '2026-10-15', slot: 0 … 4 (Platz im Tag, 0 = ganz oben),
+       links: ['id', …] (verknüpfte Ordner/Mitschriften, kann fehlen) }
      ========================================================= */
 
   function loadEntries() {
+    let list;
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+      list = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
     } catch {
       return [];   // kaputte Daten → mit leerem Kalender starten
     }
+    return giveSlots(list);
+  }
+
+  // Ältere Einträge hatten statt eines Platzes eine freie Höhe (y von 0 bis 1).
+  // Die bekommen hier einen Platz: von oben nach unten in ihrer bisherigen Reihenfolge.
+  function giveSlots(list) {
+    const byDate = new Map();
+    for (const entry of list) {
+      if (!byDate.has(entry.date)) byDate.set(entry.date, []);
+      byDate.get(entry.date).push(entry);
+    }
+    for (const dayEntries of byDate.values()) {
+      // nach Platz (oder alter Höhe) sortieren und lückenlos von oben durchnummerieren
+      dayEntries.sort((a, b) => (a.slot ?? a.y ?? 0) - (b.slot ?? b.y ?? 0));
+      // Hinweis: mehr als 5 alte Einträge an einem Tag landen alle auf dem letzten Platz (überlappen)
+      dayEntries.forEach((entry, i) => {
+        entry.slot = Math.min(i, SLOTS - 1);
+        delete entry.y;
+      });
+    }
+    return list;
+  }
+
+  // Einträge eines Tages, von oben nach unten (ohne 'except')
+  function dayEntries(dateKey, except = null) {
+    return entries.filter((e) => e.date === dateKey && e !== except).sort((a, b) => a.slot - b.slot);
+  }
+
+  // Einträge eines Tages lückenlos von oben durchnummerieren (0, 1, 2 …)
+  function compactDay(dateKey) {
+    dayEntries(dateKey).forEach((entry, i) => (entry.slot = i));
+  }
+
+  // Erster freier Platz eines Tages (Einträge stehen immer lückenlos von oben) – null, wenn voll
+  function firstFreeSlot(dateKey, except = null) {
+    const count = dayEntries(dateKey, except).length;
+    return count < SLOTS ? count : null;
   }
 
   function saveEntries() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
-  }
-
-  function makeId() {
-    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
 
 
@@ -162,7 +199,7 @@ const Calendar = (() => {
     el.type = 'button';
     el.className = `entry type-${entry.type}`;
     el.dataset.id = entry.id;
-    el.style.setProperty('--y', entry.y);
+    el.style.setProperty('--slot', entry.slot);
 
     // textContent statt innerHTML: sicher bei Sonderzeichen
     const name = document.createElement('span');
@@ -337,34 +374,58 @@ const Calendar = (() => {
     g.columns.forEach((column) => column.day.classList.toggle('is-drop-target', column === target));
   }
 
-  // Die Tagesspalte, deren Mitte der Mitte des Eintrags am nächsten ist
-  function nearestColumn(g) {
-    const centerX = g.rect.left + g.dx + g.rect.width / 2;
-    const distance = (column) => Math.abs(column.area.left + column.area.width / 2 - centerX);
-    return g.columns.reduce((best, column) => (distance(column) < distance(best) ? column : best));
+  // Waagrechter Abstand zwischen der Mitte einer Tagesspalte und der Mitte des gezogenen Eintrags
+  function columnDistance(g, column) {
+    return Math.abs(column.area.left + column.area.width / 2 - (g.rect.left + g.dx + g.rect.width / 2));
   }
 
-  // Loslassen: in die nächste Spalte gleiten lassen, dann speichern
+  // Die Tagesspalte, die dem Eintrag am nächsten ist
+  function nearestColumn(g) {
+    return g.columns.reduce((best, column) => (columnDistance(g, column) < columnDistance(g, best) ? column : best));
+  }
+
+  // Loslassen: Einträge stehen an jedem Tag lückenlos von oben.
+  // - Anderer Tag: der Eintrag kommt unter die vorhandenen (leerer Tag → ganz oben),
+  //   egal wie weit unten man ihn loslässt.
+  // - Gleicher Tag: die Reihenfolge lässt sich ändern (er rutscht an die Stelle, wo man loslässt).
+  // - Tag voll (5): auf den nächsten Tag (links/rechts), an dem noch Platz ist.
   function dropEntry() {
     const g = gesture;
-    const target = nearestColumn(g);
+    const entry = entries.find((e) => e.id === g.entryEl.dataset.id);
+    const columnsByDistance = [...g.columns].sort((a, b) => columnDistance(g, a) - columnDistance(g, b));
 
-    // Höhe als Anteil 0 … 1 berechnen (gleiche Formel wie im CSS)
-    const free = target.area.height - g.rect.height;
-    const top = g.rect.top + g.dy - target.area.top;
-    const y = free > 0 ? Math.min(Math.max(top / free, 0), 1) : 0;
+    let target = null;
+    let slot = null;
+    for (const column of columnsByDistance) {
+      const date = column.day.dataset.date;
+      if (date === entry.date) {
+        // Gleicher Tag: Platz, über dem der Eintrag losgelassen wird (höchstens hinter den anderen)
+        const wanted = Math.round((g.rect.top + g.dy - column.area.top) / (column.area.height / SLOTS));
+        slot = Math.min(Math.max(wanted, 0), dayEntries(date, entry).length);
+      } else {
+        slot = firstFreeSlot(date, entry);
+      }
+      if (slot !== null) {
+        target = column;
+        break;
+      }
+    }
 
     const moveX = target.area.left - g.rect.left;
-    const moveY = target.area.top + y * free - g.rect.top;
+    const moveY = target.area.top + slot * (target.area.height / SLOTS) - g.rect.top;
     g.ghost.style.transition = `transform ${SNAP_MS}ms var(--ease), scale ${SNAP_MS}ms var(--ease)`;
     g.ghost.style.transform = `translate3d(${moveX}px, ${moveY}px, 0)`;
     g.ghost.style.scale = '1';
 
     isAnimating = true;
     setTimeout(() => {
-      const entry = entries.find((e) => e.id === g.entryEl.dataset.id);
-      entry.date = target.day.dataset.date;
-      entry.y = y;
+      const oldDate = entry.date;
+      const newDate = target.day.dataset.date;
+      const others = dayEntries(newDate, entry);
+      others.splice(slot, 0, entry);                     // an seine Stelle einreihen …
+      entry.date = newDate;
+      others.forEach((e, i) => (e.slot = i));            // … und alle lückenlos durchnummerieren
+      if (oldDate !== newDate) compactDay(oldDate);      // am alten Tag rücken die anderen nach oben
       saveEntries();
       renderAll();
       g.ghost.remove();
@@ -388,6 +449,8 @@ const Calendar = (() => {
     $('entry-dialog-title').textContent = 'Neuer Eintrag';
     $('entry-dialog-date').textContent = formatLongDate(newEntryDate);
     deleteBtn.hidden = true;
+    dialogLinks = [];
+    renderLinks();
     entryDialog.showModal();
   }
 
@@ -401,65 +464,146 @@ const Calendar = (() => {
     $('entry-dialog-title').textContent = 'Eintrag';
     $('entry-dialog-date').textContent = formatLongDate(editingEntry.date);
     deleteBtn.hidden = false;
+    dialogLinks = [...(editingEntry.links || [])];
+    renderLinks();
     entryDialog.showModal();
   }
 
-  // Neuen Eintrag unter die vorhandenen Einträge des Tages setzen
-  function placeBelowOthers(entry) {
-    const area = weekEls[1].querySelector(`.day[data-date="${entry.date}"] .day-entries`);
-    const areaRect = area.getBoundingClientRect();
-    const own = area.querySelector(`[data-id="${entry.id}"]`);
-
-    let lowestBottom = 0;
-    for (const el of area.children) {
-      if (el !== own) lowestBottom = Math.max(lowestBottom, el.getBoundingClientRect().bottom - areaRect.top);
+  // Platz für einen neuen Eintrag: oberster freier Platz am gewünschten Tag.
+  // Ist der Tag voll, der nächstgelegene Tag dieser Woche mit freiem Platz. null = ganze Woche voll.
+  function placeForNewEntry(dateKey) {
+    const start = DAY_NAMES.findIndex((_, i) => toKey(addDays(currentMonday, i)) === dateKey);
+    const order = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((d) => start + d).filter((i) => i >= 0 && i < DAY_NAMES.length);
+    for (const i of order) {
+      const date = toKey(addDays(currentMonday, i));
+      const slot = firstFreeSlot(date);
+      if (slot !== null) return { date, slot };
     }
-
-    const top = lowestBottom ? lowestBottom + 8 : 0;
-    const free = areaRect.height - own.offsetHeight;
-    // ponytail: ist der Tag voll, landet der Eintrag ganz unten (kann überlappen)
-    entry.y = free > 0 ? Math.min(top / free, 1) : 0;
+    return null;
   }
 
   // "Speichern" (das Fenster schließt sich danach von selbst)
   function onSubmit(event) {
+    if (!saveDialog()) event.preventDefault();   // etwas fehlt → Fenster offen lassen
+  }
+
+  // Inhalt des Fensters übernehmen. false = ging nicht (Name fehlt, Woche voll)
+  function saveDialog() {
     const name = nameInput.value.trim();
-    if (!name) {               // nur Leerzeichen eingegeben → Fenster offen lassen
-      event.preventDefault();
+    if (!name) {               // nur Leerzeichen eingegeben
+      nameInput.value = '';
+      nameInput.reportValidity();
       nameInput.focus();
-      return;
+      return false;
     }
 
     const data = {
       type: form.querySelector('input[name="type"]:checked').value,
       name,
       description: descInput.value.trim(),
+      links: [...dialogLinks],
     };
 
     if (editingEntry) {
       Object.assign(editingEntry, data);
     } else {
-      const entry = { id: makeId(), date: newEntryDate, y: 0, ...data };
-      entries.push(entry);
-      renderAll();               // erst zeichnen, damit die Größe messbar ist …
-      placeBelowOthers(entry);   // … dann passend platzieren
+      const place = placeForNewEntry(newEntryDate);
+      if (!place) {              // alle 25 Plätze der Woche belegt
+        alert('Diese Woche ist schon voll (5 Einträge pro Tag).');
+        return false;
+      }
+      editingEntry = { id: Datenbank.newId(), ...place, ...data };
+      entries.push(editingEntry);
     }
 
     saveEntries();
     renderAll();
+    return true;
   }
 
-  function deleteEditingEntry() {
+  // Mülleimer: erst nach "Ja" löschen
+  async function deleteEditingEntry() {
+    if (!(await Rueckfrage.ask('Wirklich löschen?'))) return;
     entries = entries.filter((entry) => entry !== editingEntry);
+    compactDay(editingEntry.date);   // die anderen rücken nach oben
     saveEntries();
-    confirmDialog.close();
     entryDialog.close();
     renderAll();
   }
 
 
   /* =========================================================
-     7. Start
+     7. Verknüpfte Mitschriften
+     ---------------------------------------------------------
+     Im Fenster stehen die verknüpften Ordner und Blätter.
+     Antippen öffnet sie in der Mitschrift: alle Blätter der
+     Liste als Reihe (wischen/Pfeile), angefangen beim angetippten.
+     ========================================================= */
+
+  // Liste im Fenster neu aufbauen (Namen kommen aus der Datenbank)
+  async function renderLinks() {
+    const listEl = $('link-list');
+    const links = await Verknuepfung.describe(dialogLinks);
+    listEl.innerHTML = '';
+    if (!links.length) listEl.innerHTML = '<p class="link-empty">Noch nichts verknüpft.</p>';
+
+    for (const link of links) {
+      const row = document.createElement('div');
+      row.className = 'link-row';
+
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'link-open';
+      open.title = 'In Mitschrift öffnen';
+      open.innerHTML = Verknuepfung.ICONS[link.kind] + '<span class="link-name"></span><span class="link-count"></span>';
+      open.querySelector('.link-name').textContent = link.name;
+      if (link.kind === 'folder') {
+        const n = link.sheetIds.length;
+        open.querySelector('.link-count').textContent = n === 1 ? '1 Blatt' : n + ' Blätter';
+      }
+      open.addEventListener('click', () => openLinked(link.sheetIds[0]));
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'icon-btn link-remove';
+      remove.setAttribute('aria-label', 'Verknüpfung entfernen');
+      remove.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      remove.addEventListener('click', () => {
+        dialogLinks = dialogLinks.filter((id) => id !== link.id);
+        renderLinks();
+      });
+
+      row.append(open, remove);
+      listEl.append(row);
+    }
+    $('link-open-all').disabled = !links.some((link) => link.sheetIds.length);
+  }
+
+  // "Auswählen": Ordnerbaum mit Häkchen
+  async function pickLinks() {
+    const picked = await Verknuepfung.pick(dialogLinks);
+    if (!picked) return;
+    dialogLinks = picked;
+    renderLinks();
+  }
+
+  // Blätter in der Mitschrift öffnen: alle der Liste, angefangen bei startId.
+  // Vorher wird der Eintrag gespeichert, damit die Auswahl nicht verloren geht.
+  async function openLinked(startId) {
+    const ids = await Verknuepfung.sheetIds(dialogLinks);
+    if (!ids.length) {
+      alert('In den gewählten Ordnern ist noch keine Mitschrift.');
+      return;
+    }
+    if (!saveDialog()) return;
+    entryDialog.close();
+    showModule('mitschrift');   // showModule kommt aus app.js
+    await Mitschrift.openSeries(ids, Math.max(0, ids.indexOf(startId)));
+  }
+
+
+  /* =========================================================
+     8. Start
      ========================================================= */
 
   function init() {
@@ -488,9 +632,9 @@ const Calendar = (() => {
     // Fenster
     form.addEventListener('submit', onSubmit);
     $('cancel-btn').addEventListener('click', () => entryDialog.close());
-    deleteBtn.addEventListener('click', () => confirmDialog.showModal());
-    $('confirm-no').addEventListener('click', () => confirmDialog.close());
-    $('confirm-yes').addEventListener('click', deleteEditingEntry);
+    deleteBtn.addEventListener('click', deleteEditingEntry);
+    $('link-pick').addEventListener('click', pickLinks);
+    $('link-open-all').addEventListener('click', () => openLinked(null));
   }
 
   // Kleiner Selbsttest der Datumslogik (Fehler erscheinen in der Browser-Konsole, F12)

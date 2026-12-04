@@ -2,15 +2,17 @@
    Gemeinsame Helfer
    ---------------------------------------------------------
    Dinge, die mehrere Bereiche brauchen:
-     1. Datenbank (IndexedDB) für Mitschriften und Ordner
-     2. Namensfenster ("Neues Blatt", "Neuer Ordner")
+     1. Datenbank (IndexedDB) für Mitschriften, Ordner und Diktat-Ton
+     2. Namensfenster ("Neues Blatt", "Neuer Ordner", Umbenennen)
+     3. Rückfrage mit Ja/Nein (z. B. "Wirklich löschen?")
+     4. Ordnerbaum-Helfer (Reihenfolge, Blätter in einem Ordner)
    ========================================================= */
 
 
 /* =========================================================
    1. Datenbank
    ---------------------------------------------------------
-   Zwei Speicher:
+   Drei Speicher:
    - 'blaetter':  Inhalt eines Blattes  { id, width, height, strokes }
    - 'eintraege': Ordner und Blätter im Ordnerbaum
                   { id, kind: 'folder' | 'sheet', name, parentId, order }
@@ -18,6 +20,8 @@
                   order    = Position innerhalb dieses Ordners
    Ein Blatt hat in beiden Speichern dieselbe id. Der Ordnerbaum
    braucht so nur die kleinen Einträge, nicht alle Striche.
+   - 'tonstuecke': Diktat-Abschnitte, die noch nicht in Text
+                   umgewandelt sind  { id, audio }  (siehe js/diktat.js)
    ========================================================= */
 
 const Datenbank = (() => {
@@ -26,14 +30,17 @@ const Datenbank = (() => {
   function open() {
     if (!opening) {
       opening = new Promise((resolve, reject) => {
-        const request = indexedDB.open('schulapp', 2);
+        const request = indexedDB.open('schulapp', 3);
         request.onupgradeneeded = (event) => upgrade(request.result, request.transaction, event.oldVersion);
         request.onsuccess = () => {
           const db = request.result;
           db.onversionchange = () => db.close();   // eine neuere App-Version (anderer Tab) nicht blockieren
           resolve(db);
         };
-        request.onerror = () => reject(request.error);
+        request.onerror = () => {
+          opening = null;   // beim nächsten Zugriff neu versuchen
+          reject(request.error);
+        };
       });
     }
     return opening;
@@ -51,6 +58,7 @@ const Datenbank = (() => {
         });
       };
     }
+    if (oldVersion < 3) db.createObjectStore('tonstuecke', { keyPath: 'id' });
   }
 
   // Eine Transaktion ausführen und warten, bis sie fertig ist
@@ -82,6 +90,19 @@ const Datenbank = (() => {
       });
     },
 
+    // Mehrere Objekte auf einmal löschen, alles oder nichts:
+    // remove([['blaetter', id], ['eintraege', id]])
+    remove(items) {
+      if (!items.length) return Promise.resolve();
+      const stores = [...new Set(items.map(([store]) => store))];
+      return run(stores, 'readwrite', (t) => {
+        for (const [store, id] of items) t.objectStore(store).delete(id);
+      });
+    },
+
+    // Einen ganzen Speicher leeren
+    clear: (store) => run(store, 'readwrite', (t) => t.objectStore(store).clear()),
+
     // Neue, eindeutige id (Zeit + Zufall)
     newId: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
   };
@@ -91,8 +112,8 @@ const Datenbank = (() => {
 /* =========================================================
    2. Namensfenster
    ---------------------------------------------------------
-   Namensfenster.ask({ title, placeholder, confirm }) zeigt ein
-   Fenster mit Textfeld. Ergebnis: der eingegebene Name – oder
+   Namensfenster.ask({ title, placeholder, confirm, value }) zeigt ein
+   Fenster mit Textfeld (value = vorausgefüllter Name, optional). Ergebnis: der eingegebene Name – oder
    null bei "Abbrechen". Ein leerer Name ist nicht erlaubt.
    ========================================================= */
 
@@ -106,12 +127,12 @@ const Namensfenster = (() => {
   // Auch nur Leerzeichen gelten als leer → der Browser verhindert das Absenden
   input.addEventListener('input', () => input.setCustomValidity(input.value.trim() ? '' : EMPTY_MESSAGE));
 
-  function ask({ title, placeholder, confirm }) {
+  function ask({ title, placeholder, confirm, value = '' }) {
     document.getElementById('name-title').textContent = title;
     document.getElementById('name-ok').textContent = confirm;
-    input.value = '';
+    input.value = value;
     input.placeholder = placeholder;
-    input.setCustomValidity(EMPTY_MESSAGE);
+    input.setCustomValidity(value.trim() ? '' : EMPTY_MESSAGE);
 
     return new Promise((resolve) => {
       const finish = (name) => {
@@ -127,8 +148,82 @@ const Namensfenster = (() => {
       };
       dialog.oncancel = () => finish(null);                // Esc-Taste
       dialog.showModal();
+      input.select();   // vorausgefüllter Name ist markiert → einfach lostippen ersetzt ihn
     });
   }
 
   return { ask };
+})();
+
+
+/* =========================================================
+   3. Rückfrage (Ja/Nein)
+   ---------------------------------------------------------
+   Rueckfrage.ask(text, detail) zeigt ein kleines Fenster.
+   Ergebnis: true bei "Ja", false bei "Nein" oder Esc.
+   ========================================================= */
+
+const Rueckfrage = (() => {
+  const dialog = document.getElementById('ask-dialog');
+
+  function ask(text, detail = '') {
+    document.getElementById('ask-text').textContent = text;
+    const detailEl = document.getElementById('ask-detail');
+    detailEl.textContent = detail;
+    detailEl.hidden = !detail;
+
+    return new Promise((resolve) => {
+      const finish = (answer) => {
+        document.getElementById('ask-yes').onclick = null;
+        document.getElementById('ask-no').onclick = null;
+        dialog.oncancel = null;
+        dialog.close();
+        resolve(answer);
+      };
+      document.getElementById('ask-yes').onclick = () => finish(true);
+      document.getElementById('ask-no').onclick = () => finish(false);
+      dialog.oncancel = () => finish(false);   // Esc-Taste
+      dialog.showModal();
+    });
+  }
+
+  return { ask };
+})();
+
+
+/* =========================================================
+   4. Ordnerbaum-Helfer
+   ---------------------------------------------------------
+   Arbeiten mit der Liste aus dem Speicher 'eintraege'.
+   Reihenfolge überall gleich: zuerst die Ordner, dann die Blätter,
+   jede Gruppe nach ihrer gespeicherten Position.
+   ========================================================= */
+
+const Ordnerbaum = (() => {
+  const KIND_RANK = { folder: 0, sheet: 1 };
+
+  // Inhalt eines Ordners (null = oberste Ebene), richtig sortiert
+  function children(entries, parentId) {
+    return entries
+      .filter((entry) => entry.parentId === parentId)
+      .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || a.order - b.order);
+  }
+
+  // Alles in einem Ordner – auch in Unterordnern, beliebig tief – in Baum-Reihenfolge
+  function allInside(entries, folderId) {
+    return children(entries, folderId).flatMap((child) =>
+      child.kind === 'folder' ? [child, ...allInside(entries, child.id)] : [child]);
+  }
+
+  // Nur die Blätter darin
+  function sheetsInside(entries, folderId) {
+    return allInside(entries, folderId).filter((entry) => entry.kind === 'sheet');
+  }
+
+  // Position für einen neuen Eintrag: ans Ende des Ordners
+  function nextOrder(entries, parentId) {
+    return entries.filter((e) => e.parentId === parentId).reduce((max, e) => Math.max(max, e.order + 1), 0);
+  }
+
+  return { children, allInside, sheetsInside, nextOrder };
 })();

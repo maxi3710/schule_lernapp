@@ -47,3 +47,16 @@ document.querySelectorAll('.nav-item').forEach((item) => {
 
 // Module starten
 Calendar.init();
+Diktat.init();
+
+// Service Worker (offline + mehrere Rechenkerne für die Spracherkennung), siehe sw.js.
+// Nur wenn die App direkt geöffnet ist – nicht eingebettet (z. B. als Vorschau in einem anderen Fenster).
+if ('serviceWorker' in navigator && window.isSecureContext && window.self === window.top) {
+  navigator.serviceWorker.register('sw.js').catch((error) => console.warn('Offline-Modus nicht verfügbar:', error));
+  // Beim allerersten Besuch gilt die Isolation erst nach einem Neuladen → einmal automatisch neu laden
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (window.crossOriginIsolated || Diktat.isBusy() || sessionStorage.getItem('schulapp.neu-geladen')) return;
+    sessionStorage.setItem('schulapp.neu-geladen', '1');
+    location.reload();
+  });
+}

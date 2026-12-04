@@ -3,7 +3,7 @@
    ---------------------------------------------------------
    Mitschriften in Ordnern, wie im Datei-Explorer.
      1. Ordnerbaum (aufklappen, zuklappen, "Zurück")
-     2. "Neuer Ordner"
+     2. "Neuer Ordner", Umbenennen, Löschen (Ordner und Blätter)
      3. Speichern-Modus (für "Speichern unter" in der Mitschrift)
      4. Vorschau
      5. Umsortieren per Ziehen
@@ -41,6 +41,7 @@ const Ordner = (() => {
   let entries = [];             // alle Ordner und Blätter (nur Name und Lage, ohne Striche)
   const expanded = new Set();   // ids der aufgeklappten Ordner
   let currentId = null;         // gewählter Ordner (null = oberste Ebene)
+  let selectedSheetId = null;   // angetipptes Blatt (für Umbenennen/Löschen) oder null
   let lastClick = { id: null, time: 0 };
   let saveMode = null;          // während "Speichern unter": { resolve }
   let previewId = null;         // Blatt in der Vorschau …
@@ -56,9 +57,10 @@ const Ordner = (() => {
 
   const findEntry = (id) => entries.find((entry) => entry.id === id);
 
-  // Inhalt eines Ordners (null = oberste Ebene), in gespeicherter Reihenfolge
+  // Inhalt eines Ordners (null = oberste Ebene): immer zuerst alle Ordner, darunter
+  // alle Blätter – jede Gruppe in ihrer gespeicherten Reihenfolge (siehe js/gemeinsam.js)
   function childrenOf(parentId) {
-    return entries.filter((entry) => entry.parentId === parentId).sort((a, b) => a.order - b.order);
+    return Ordnerbaum.children(entries, parentId);
   }
 
   // Baum neu zeichnen: jeder aufgeklappte Ordner zeigt darunter seinen Inhalt (eingerückt)
@@ -80,6 +82,17 @@ const Ordner = (() => {
     section.classList.toggle('is-saving', Boolean(saveMode));
     $('of-save').hidden = !saveMode;
     $('of-save-target').textContent = 'Speichern in: ' + (currentId ? findEntry(currentId).name : 'Oberste Ebene');
+
+    // Leiste unten: angetipptes Blatt oder gewählten Ordner umbenennen/löschen
+    // (nicht während "Speichern unter")
+    const target = actionTarget();
+    $('of-actions').hidden = !target || Boolean(saveMode);
+    if (target) {
+      const what = target.kind === 'folder' ? 'Ordner' : 'Blatt';
+      $('of-actions-name').textContent = target.name;
+      $('of-rename').setAttribute('aria-label', what + ' umbenennen');
+      $('of-delete').setAttribute('aria-label', what + ' löschen');
+    }
   }
 
   // Eine Zeile: Pfeil (nur Ordner), Symbol, Name
@@ -91,6 +104,7 @@ const Ordner = (() => {
     row.classList.toggle('is-open', expanded.has(entry.id));
     row.classList.toggle('is-current', entry.id === currentId);
     row.classList.toggle('is-previewed', entry.id === previewId && !saveMode);
+    row.classList.toggle('is-selected', entry.id === selectedSheetId && !saveMode);
     row.dataset.id = entry.id;
     row.dataset.depth = depth;
     row.style.setProperty('--depth', depth);
@@ -113,11 +127,14 @@ const Ordner = (() => {
     const isDouble = lastClick.id === entry.id && now - lastClick.time < DOUBLE_CLICK_MS;
     lastClick = { id: entry.id, time: isDouble ? 0 : now };
 
-    // Ordner: ein Doppelklick zählt wie ein Klick – sonst ginge der Ordner gleich wieder zu
+    // Ordner: jeder Klick klappt sofort auf bzw. zu – auch ganz schnell hintereinander
     if (entry.kind === 'folder') {
-      if (!isDouble) toggleFolder(entry);
-    } else if (!saveMode && (isDouble || event.detail === 0)) {
-      openPreview(entry.id);   // Blatt: Doppelklick (per Tastatur reicht Enter)
+      selectedSheetId = null;   // ab jetzt gilt die Leiste unten wieder dem Ordner
+      toggleFolder(entry);
+    } else if (!saveMode) {
+      selectedSheetId = entry.id;   // Blatt antippen: auswählen (zum Umbenennen/Löschen)
+      if (isDouble || event.detail === 0) openPreview(entry.id);   // Doppelklick (Tastatur: Enter) → Vorschau
+      else renderTree();
     }
   }
 
@@ -160,6 +177,73 @@ const Ordner = (() => {
     tree.querySelector(`[data-id="${folder.id}"]`).scrollIntoView({ block: 'nearest' });
   }
 
+  // Woran arbeiten "Umbenennen" und "Löschen"? Ein angetipptes Blatt – sonst der gewählte Ordner
+  function actionTarget() {
+    return findEntry(selectedSheetId) || findEntry(currentId) || null;
+  }
+
+  // Ordner oder Blatt umbenennen (der alte Name steht schon im Feld)
+  async function renameEntry() {
+    const entry = actionTarget();
+    if (!entry) return;
+    const isFolder = entry.kind === 'folder';
+    const name = await Namensfenster.ask({
+      title: isFolder ? 'Ordner umbenennen' : 'Blatt umbenennen',
+      placeholder: isFolder ? 'Name des Ordners' : 'Name des Blattes',
+      confirm: 'Umbenennen',
+      value: entry.name,
+    });
+    if (!name || name === entry.name) return;
+    try {
+      await Datenbank.put([['eintraege', { ...entry, name }]]);
+      entry.name = name;
+      if (!isFolder) Mitschrift.sheetRenamed(entry.id, name);   // ist es gerade offen? Name dort auch ändern
+    } catch (error) {
+      alert('Umbenennen hat leider nicht geklappt.\n' + error);
+    }
+    renderTree();
+    renderPreview();
+  }
+
+  // Ordner (samt Inhalt) oder Blatt löschen – erst nach "Ja"
+  async function deleteEntry() {
+    const entry = actionTarget();
+    if (!entry) return;
+    const inside = entry.kind === 'folder' ? Ordnerbaum.allInside(entries, entry.id) : [];
+    const sheets = inside.filter((e) => e.kind === 'sheet').length;
+    const folders = inside.length - sheets;
+    const parts = [];
+    if (folders) parts.push(folders === 1 ? '1 Unterordner' : folders + ' Unterordner');
+    if (sheets) parts.push(sheets === 1 ? '1 Blatt' : sheets + ' Blätter');
+    const detail = parts.length ? 'Darin wird auch gelöscht: ' + parts.join(' und ') + '.' : '';
+    if (!(await Rueckfrage.ask(`„${entry.name}“ wirklich löschen?`, detail))) return;
+
+    // Einträge im Ordnerbaum und die Striche der Blätter – in einem Schritt (alles oder nichts)
+    const gone = [entry, ...inside];
+    const items = gone.map((e) => ['eintraege', e.id]);
+    for (const e of gone) if (e.kind === 'sheet') items.push(['blaetter', e.id]);
+    try {
+      await Datenbank.remove(items);
+    } catch (error) {
+      alert('Löschen hat leider nicht geklappt.\n' + error);
+      return;
+    }
+
+    const goneIds = new Set(gone.map((e) => e.id));
+    entries = entries.filter((e) => !goneIds.has(e.id));
+    for (const id of goneIds) expanded.delete(id);
+    if (goneIds.has(previewId)) {   // Blatt in der Vorschau ist weg → Vorschau leeren
+      previewId = null;
+      previewSheet = null;
+    }
+    selectedSheetId = null;
+    if (entry.kind === 'folder') currentId = entry.parentId;   // eine Ebene höher weitermachen
+    Mitschrift.sheetsDeleted(goneIds);                         // war eins davon in der Mitschrift offen?
+    await saveOrder(childrenOf(entry.parentId));               // Lücke in der Reihenfolge schließen
+    renderTree();
+    renderPreview();
+  }
+
   // Positionen einer Geschwister-Liste durchnummerieren und speichern
   async function saveOrder(list) {
     list.forEach((entry, index) => (entry.order = index));
@@ -174,23 +258,25 @@ const Ordner = (() => {
   /* =========================================================
      3. Speichern-Modus
      ---------------------------------------------------------
-     Die Mitschrift ruft chooseFolder() auf und wartet auf die
-     Antwort: { parentId } nach "Speichern" (null = oberste Ebene)
-     oder null nach "Abbrechen".
+     Mitschrift oder Diktat ruft chooseFolder() auf und wartet auf
+     die Antwort: { parentId } nach "Speichern" (null = oberste Ebene)
+     oder null nach "Abbrechen". Danach geht es zurück zu returnTo.
      ========================================================= */
 
-  function chooseFolder() {
+  function chooseFolder(returnTo = 'mitschrift') {
     return new Promise((resolve) => {
-      saveMode = { resolve };
+      saveMode = { resolve, returnTo };
       showModule('ordner');   // showModule kommt aus app.js
     });
   }
 
+  // Speichern-Modus beenden und zurück, woher man kam (nur bei den Knöpfen)
   function finishSaveMode(choice) {
-    if (!saveMode) return;
-    const { resolve } = saveMode;
+    if (!saveMode) return null;
+    const { resolve, returnTo } = saveMode;
     saveMode = null;
     resolve(choice);
+    return returnTo;
   }
 
   // Ein anderer Bereich wird geöffnet (siehe app.js) → "Speichern unter" ist abgebrochen
@@ -258,7 +344,8 @@ const Ordner = (() => {
      5. Umsortieren per Ziehen
      ---------------------------------------------------------
      Eine Zeile lässt sich innerhalb ihres Ordners nach oben oder
-     unten ziehen. Ein "Block" ist eine Zeile samt allem, was bei
+     unten ziehen – Ordner nur zwischen Ordnern, Blätter nur zwischen
+     Blättern (Ordner stehen immer oben). Ein "Block" ist eine Zeile samt allem, was bei
      einem aufgeklappten Ordner darunter angezeigt wird. Die anderen
      Blöcke rücken weich zur Seite, beim Loslassen rastet die Zeile ein.
      Maus: einfach ziehen. Finger/Stift: kurz gedrückt halten
@@ -310,16 +397,17 @@ const Ordner = (() => {
     tree.setPointerCapture(d.pointerId);   // Bewegungen kommen auch außerhalb der Liste an
     if (navigator.vibrate) navigator.vibrate(10);
 
-    d.blocks = siblingBlocks(d.entry.parentId);
+    d.blocks = siblingBlocks(d.entry.parentId, d.entry.kind);
     d.me = d.blocks.find((block) => block.id === d.entry.id);
     for (const row of d.me.rows) row.classList.add('is-dragging');   // ein offener Ordner nimmt seinen Inhalt mit
     tree.classList.add('is-sorting');
     moveDrag(0);
   }
 
-  // Alle Einträge desselben Ordners als Blöcke, mit Lage auf dem Bildschirm
-  function siblingBlocks(parentId) {
-    const siblingIds = new Set(childrenOf(parentId).map((entry) => entry.id));
+  // Alle Einträge derselben Art (Ordner oder Blatt) im selben Ordner als Blöcke,
+  // mit Lage auf dem Bildschirm
+  function siblingBlocks(parentId, kind) {
+    const siblingIds = new Set(childrenOf(parentId).filter((entry) => entry.kind === kind).map((entry) => entry.id));
     const blocks = [];
     let block = null;
     let siblingDepth = 0;
@@ -410,15 +498,15 @@ const Ordner = (() => {
     }, { passive: false });
     backBtn.addEventListener('click', goBack);
     $('of-new-folder').addEventListener('click', createFolder);
+    $('of-rename').addEventListener('click', renameEntry);
+    $('of-delete').addEventListener('click', deleteEntry);
 
-    // Speichern-Modus: beide Knöpfe führen zurück zur Mitschrift
+    // Speichern-Modus: beide Knöpfe führen zurück, woher man kam (Mitschrift oder Diktat)
     $('of-save-ok').addEventListener('click', () => {
-      finishSaveMode({ parentId: currentId });
-      showModule('mitschrift');
+      showModule(finishSaveMode({ parentId: currentId }) || 'mitschrift');
     });
     $('of-save-cancel').addEventListener('click', () => {
-      finishSaveMode(null);
-      showModule('mitschrift');
+      showModule(finishSaveMode(null) || 'mitschrift');
     });
 
     // Vorschau
